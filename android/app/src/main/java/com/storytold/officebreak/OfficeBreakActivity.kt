@@ -37,6 +37,7 @@ class OfficeBreakActivity : NativeActivity() {
         private const val TAG = "OfficeBreakNative"
         private const val REQ_OPEN_DOCUMENT = 4101
         private const val REQ_CREATE_DOCUMENT = 4102
+        private const val REQ_OPEN_FONTS = 4103
         const val MAX_FILE_BYTES = 512L * 1024L * 1024L
 
         init {
@@ -58,6 +59,7 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeOnBackPressed(): Boolean
     private external fun nativeOnInsetsChanged(topDp: Int, bottomDp: Int, imeDp: Int)
     private external fun nativeOnSystemThemeChanged(isDark: Boolean)
+    private external fun nativeOnUserFontsChanged()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -153,6 +155,37 @@ class OfficeBreakActivity : NativeActivity() {
             val mime = intent.type ?: contentResolver.getType(uri) ?: ""
             readUriAndDispatch(uri, appHint = -1, reqId = 0L, mimeFallback = mime)
         }
+    }
+
+    @Suppress("unused")
+    fun launchFontPicker() {
+        runOnUiThread {
+            try {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_OPEN_FONTS)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to launch font picker", e)
+                showToast("Could not open font picker: ${e.message}")
+            }
+        }
+    }
+
+    private fun isValidFontMagic(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        val b2 = bytes[2].toInt() and 0xFF
+        val b3 = bytes[3].toInt() and 0xFF
+        // TrueType (00 01 00 00), OpenType CFF ('OTTO'), TrueType Collection ('ttcf'), Apple TrueType ('true')
+        return (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) ||
+            (b0 == 0x4F && b1 == 0x54 && b2 == 0x54 && b3 == 0x4F) ||
+            (b0 == 0x74 && b1 == 0x74 && b2 == 0x63 && b3 == 0x66) ||
+            (b0 == 0x74 && b1 == 0x72 && b2 == 0x75 && b3 == 0x65)
     }
 
     @Suppress("unused")
@@ -329,6 +362,43 @@ class OfficeBreakActivity : NativeActivity() {
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed writing saved file", e)
                         showToast("Save failed: ${e.message}")
+                    }
+                }
+            }
+
+            REQ_OPEN_FONTS -> {
+                if (resultCode != Activity.RESULT_OK || data == null) return
+                val uris = mutableListOf<Uri>()
+                data.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                }
+                if (uris.isEmpty()) {
+                    data.data?.let { uris.add(it) }
+                }
+                if (uris.isEmpty()) return
+                ioExecutor.execute {
+                    val fontsDir = java.io.File(filesDir, "user_fonts")
+                    if (!fontsDir.exists()) fontsDir.mkdirs()
+                    var imported = 0
+                    for (u in uris) {
+                        try {
+                            val rawName = queryDisplayName(u) ?: "CustomFont.ttf"
+                            val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                            val bytes = contentResolver.openInputStream(u)?.use { it.readBytes() } ?: continue
+                            if (bytes.size > 32 * 1024 * 1024 || !isValidFontMagic(bytes)) continue
+                            java.io.File(fontsDir, safeName).writeBytes(bytes)
+                            imported++
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping invalid font URI $u", e)
+                        }
+                    }
+                    if (imported > 0) {
+                        showToast("Imported $imported font(s)")
+                        nativeOnUserFontsChanged()
+                    } else {
+                        showToast("No valid .ttf/.otf font files selected")
                     }
                 }
             }

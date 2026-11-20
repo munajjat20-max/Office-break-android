@@ -163,6 +163,38 @@ fn build_unified_font_definitions() -> FontDefinitions {
     fonts.families.insert(FontFamily::Name("math-italic".into()), cell_italic);
     fonts.families.insert(FontFamily::Name("math-bold".into()), cell_bold);
 
+    // Phase B1: Load any user-imported .ttf/.otf fonts from filesDir/user_fonts/
+    let user_dir = android_saf_bridge::user_fonts_dir();
+    if let Ok(entries) = fs::read_dir(&user_dir) {
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if let Ok(bytes) = fs::read(&path) {
+                if bytes.len() >= 4 {
+                    let key = format!(
+                        "user_font_{}",
+                        path.file_name().and_then(|n| n.to_str()).unwrap_or("custom")
+                    );
+                    fonts
+                        .font_data
+                        .insert(key.clone(), Arc::new(FontData::from_owned(bytes)));
+                    for fam in [
+                        FontFamily::Proportional,
+                        FontFamily::Name("medium".into()),
+                        FontFamily::Name("ui".into()),
+                        FontFamily::Name("cell".into()),
+                    ] {
+                        if let Some(chain) = fonts.families.get_mut(&fam) {
+                            if !chain.contains(&key) {
+                                chain.push(key.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fonts
 }
 
@@ -489,7 +521,7 @@ impl OfficeBreakPcSuite {
         match choice {
             AppThemeChoice::System => android_saf_bridge::system_is_dark(),
             AppThemeChoice::Light => false,
-            AppThemeChoice::Dark | AppThemeChoice::Amoled => true,
+            AppThemeChoice::Dark => true,
         }
     }
 
@@ -619,6 +651,30 @@ impl OfficeBreakPcSuite {
         bytes: Vec<u8>,
         ctx: &egui::Context,
     ) {
+        // If user imported an image while an editor tab is open, insert it into the active tab!
+        let lower = name.to_ascii_lowercase();
+        let is_img = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].iter().any(|e| lower.ends_with(e));
+        if is_img && !bytes.is_empty() {
+            if let Some(tab) = self.active_tab_mut() {
+                match &tab.engine {
+                    TabEngine::Word(_, _, inbox) => {
+                        if let Ok(mut q) = inbox.lock() {
+                            q.push((name, bytes));
+                        }
+                        self.show_home = false;
+                        return;
+                    }
+                    TabEngine::Slide(_, _, inbox) => {
+                        if let Ok(mut q) = inbox.lock() {
+                            q.push(DeckInboxEvent::File(DeckInboxFile { id: 0, name, bytes }));
+                        }
+                        self.show_home = false;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
         // If already open in a tab, switch straight to it
         if let Some(existing_idx) = self.tabs.iter().position(|t| t.name_matches(&name, kind)) {
             self.active_tab_idx = Some(existing_idx);
@@ -754,6 +810,11 @@ impl OfficeBreakPcSuite {
                 NativeBridgeEvent::SystemThemeChanged(_) => {
                     self.apply_themes_to_all_tabs(ctx);
                 }
+                NativeBridgeEvent::UserFontsChanged => {
+                    self.unified_fonts = build_unified_font_definitions();
+                    ctx.set_fonts(self.unified_fonts.clone());
+                    ctx.request_repaint();
+                }
                 NativeBridgeEvent::SwitchApp(hint) => {
                     let kind = match hint {
                         APP_ECLIPSE_BREAK => SuiteKind::EclipseBreak,
@@ -825,6 +886,16 @@ impl OfficeBreakPcSuite {
             HomeAction::None => {}
             HomeAction::ThemesChanged => {
                 self.apply_themes_to_all_tabs(ctx);
+            }
+            HomeAction::DocDeleted { name, kind } => {
+                if let Some(idx) = self.tabs.iter().position(|t| t.name_matches(&name, kind)) {
+                    self.close_tab(idx);
+                }
+            }
+            HomeAction::ReloadUserFonts => {
+                self.unified_fonts = build_unified_font_definitions();
+                ctx.set_fonts(self.unified_fonts.clone());
+                ctx.request_repaint();
             }
             HomeAction::LaunchTemplate {
                 kind,
@@ -1048,6 +1119,7 @@ impl eframe::App for OfficeBreakPcSuite {
             if let Some(factor) = self.pending_canvas_zoom.take() {
                 raw.events.push(Event::Zoom(factor));
             }
+            raw.events.retain(|e| !matches!(e, Event::Ime(egui::ImeEvent::Commit(t)) if t.is_empty()));
             if !self.pending_synthetic_events.is_empty() {
                 raw.events.extend(self.pending_synthetic_events.drain(..));
             }
@@ -1064,11 +1136,7 @@ impl eframe::App for OfficeBreakPcSuite {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let top_pad = android_saf_bridge::inset_top_dp().max(24) as i8;
-        let top_bg = if self.home.options.amoled_mode {
-            Color32::BLACK
-        } else {
-            Color32::from_rgb(10, 15, 28)
-        };
+        let top_bg = Color32::from_rgb(10, 15, 28);
 
         egui::Panel::top("office_break_suite_switcher")
             .frame(
@@ -1162,7 +1230,10 @@ impl eframe::App for OfficeBreakPcSuite {
                         }
 
                         rt.with_layout(Layout::left_to_right(Align::Center), |mid| {
-                            ScrollArea::horizontal().id_salt("ob_pill_tab_strip").show(mid, |strip| {
+                            ScrollArea::horizontal()
+                                .id_salt("ob_pill_tab_strip")
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                                .show(mid, |strip| {
                                 strip.horizontal(|th| {
                                     th.spacing_mut().item_spacing.x = 6.0;
                                     if self.tabs.is_empty() {
@@ -1202,14 +1273,23 @@ impl eframe::App for OfficeBreakPcSuite {
                                                 .show(th, |pill| {
                                                     pill.horizontal(|ph| {
                                                         ph.label(RichText::new(badge).strong().size(12.0).color(badge_col));
-                                                        if ph.add(egui::Button::new(RichText::new(&tab_title).size(12.0).color(Color32::WHITE)).frame(false)).clicked() {
+                                                        let short_title: String = if tab_title.chars().count() > 14 {
+                                                            format!("{}…", tab_title.chars().take(13).collect::<String>())
+                                                        } else {
+                                                            tab_title.clone()
+                                                        };
+                                                        if ph.add(egui::Button::new(RichText::new(&short_title).size(12.0).color(Color32::WHITE)).frame(false)).clicked() {
                                                             self.active_tab_idx = Some(i);
                                                             self.show_home = false;
                                                             self.context_menu_pos = None;
                                                             self.home.active_export_kind = tab_kind;
                                                             self.home.active_doc_name = tab_title.clone();
                                                         }
-                                                        if ph.add(egui::Button::new(RichText::new("×").size(13.0).color(Color32::from_rgb(148, 163, 184))).frame(false)).clicked() {
+                                                        if ph.add(
+                                                            egui::Button::new(RichText::new(" ✕ ").size(12.5).strong().color(Color32::from_rgb(203, 213, 225)))
+                                                                .fill(Color32::from_rgb(38, 52, 84))
+                                                                .corner_radius(CornerRadius::same(10)),
+                                                        ).clicked() {
                                                             close_idx = Some(i);
                                                         }
                                                     });

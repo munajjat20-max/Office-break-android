@@ -49,7 +49,6 @@ pub enum AppThemeChoice {
     System,
     Light,
     Dark,
-    Amoled,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,7 +94,6 @@ pub struct SuiteOptions {
     pub initials: String,
     pub start_on_home: bool,
     pub autosave_projects: bool,
-    pub amoled_mode: bool,
     pub reduce_glass: bool,
     pub doc_theme: AppThemeChoice,
     pub slide_theme: AppThemeChoice,
@@ -109,7 +107,6 @@ impl Default for SuiteOptions {
             initials: "OB".into(),
             start_on_home: true,
             autosave_projects: true,
-            amoled_mode: false,
             reduce_glass: false,
             doc_theme: AppThemeChoice::System,
             slide_theme: AppThemeChoice::System,
@@ -207,6 +204,11 @@ pub enum HomeAction {
         bytes: Vec<u8>,
     },
     ThemesChanged,
+    DocDeleted {
+        name: String,
+        kind: SuiteKind,
+    },
+    ReloadUserFonts,
 }
 
 pub struct UnifiedHomeState {
@@ -230,6 +232,7 @@ pub struct UnifiedHomeState {
     pub encrypt_password: String,
     pub rename_target: Option<(String, String)>,
     pub delete_target: Option<LibraryDoc>,
+    pub menu_target_id: Option<String>,
     pub status_banner: Option<String>,
     pub data_dir: PathBuf,
 }
@@ -271,19 +274,24 @@ impl UnifiedHomeState {
             encrypt_password: String::new(),
             rename_target: None,
             delete_target: None,
+            menu_target_id: None,
             status_banner: None,
             data_dir,
         }
     }
 
     pub fn has_open_modal(&self) -> bool {
-        self.delete_target.is_some()
+        self.menu_target_id.is_some() || self.delete_target.is_some()
             || self.rename_target.is_some()
             || self.show_create_modal
             || self.show_settings_modal
     }
 
     pub fn close_top_modal(&mut self) -> bool {
+        if self.menu_target_id.is_some() {
+            self.menu_target_id = None;
+            return true;
+        }
         if self.delete_target.is_some() {
             self.delete_target = None;
             return true;
@@ -402,8 +410,8 @@ impl UnifiedHomeState {
         let _ = fs::write(self.data_dir.join("recovery").join(format!("{fname}.meta")), name);
     }
 
-    fn dark_modal_frame(amoled: bool) -> egui::Frame {
-        let bg = if amoled { Color32::from_rgb(8, 10, 16) } else { Color32::from_rgb(17, 24, 39) };
+    fn dark_modal_frame() -> egui::Frame {
+        let bg = Color32::from_rgb(17, 24, 39);
         egui::Frame::NONE
             .fill(bg)
             .stroke(Stroke::new(1.0, Color32::from_rgb(51, 65, 95)))
@@ -411,10 +419,10 @@ impl UnifiedHomeState {
             .inner_margin(Margin::same(18))
     }
 
-    fn apply_dark_hub_visuals(ui: &mut Ui, amoled: bool) {
+    fn apply_dark_hub_visuals(ui: &mut Ui) {
         let mut vis = Visuals::dark();
-        vis.panel_fill = if amoled { Color32::BLACK } else { Color32::from_rgb(10, 15, 28) };
-        vis.window_fill = if amoled { Color32::from_rgb(8, 10, 16) } else { Color32::from_rgb(17, 24, 39) };
+        vis.panel_fill = Color32::from_rgb(10, 15, 28);
+        vis.window_fill = Color32::from_rgb(17, 24, 39);
         vis.window_stroke = Stroke::new(1.0, Color32::from_rgb(45, 58, 86));
         vis.extreme_bg_color = Color32::from_rgb(15, 23, 42);
         vis.selection.bg_fill = Color32::from_rgb(30, 58, 138);
@@ -485,7 +493,6 @@ impl UnifiedHomeState {
                 (AppThemeChoice::System, "System"),
                 (AppThemeChoice::Light, "Light"),
                 (AppThemeChoice::Dark, "Dark"),
-                (AppThemeChoice::Amoled, "AMOLED"),
             ] {
                 let sel = *value == choice;
                 let btn = egui::Button::new(
@@ -505,12 +512,11 @@ impl UnifiedHomeState {
     pub fn ui(&mut self, ui: &mut Ui) -> HomeAction {
         let mut action = HomeAction::None;
         let prev_visuals = ui.style().visuals.clone();
-        let amoled = self.options.amoled_mode;
-        Self::apply_dark_hub_visuals(ui, amoled);
+        Self::apply_dark_hub_visuals(ui);
 
-        let bg_main = if amoled { Color32::BLACK } else { Color32::from_rgb(11, 16, 30) };
-        let bg_sidebar = if amoled { Color32::from_rgb(6, 8, 14) } else { Color32::from_rgb(15, 22, 39) };
-        let bg_card = if amoled { Color32::from_rgb(14, 18, 28) } else { Color32::from_rgb(21, 30, 52) };
+        let bg_main = Color32::from_rgb(11, 16, 30);
+        let bg_sidebar = Color32::from_rgb(15, 22, 39);
+        let bg_card = Color32::from_rgb(21, 30, 52);
         let border_col = Color32::from_rgb(38, 52, 84);
         let text_main = Color32::from_rgb(241, 245, 249);
         let text_dim = Color32::from_rgb(148, 163, 184);
@@ -535,7 +541,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.3.1").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                                pill.label(RichText::new("v3.4.0").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                             if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
@@ -678,11 +684,11 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(Self::dark_modal_frame(amoled))
+                .frame(Self::dark_modal_frame())
                 .fixed_size(vec2(540.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
-                    Self::apply_dark_hub_visuals(w, amoled);
+                    Self::apply_dark_hub_visuals(w);
                     w.horizontal(|hdr| {
                         hdr.label(RichText::new("Create").size(18.0).strong().color(text_main));
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -806,11 +812,11 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(Self::dark_modal_frame(amoled))
+                .frame(Self::dark_modal_frame())
                 .fixed_size(vec2(560.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
-                    Self::apply_dark_hub_visuals(w, amoled);
+                    Self::apply_dark_hub_visuals(w);
                     w.horizontal(|hdr| {
                         hdr.label(RichText::new("⚙  Settings").size(18.0).strong().color(text_main));
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -840,21 +846,6 @@ impl UnifiedHomeState {
 
                         s.horizontal(|h| {
                             h.vertical(|v| {
-                                v.label(RichText::new("AMOLED True-Black Dark Mode").strong().color(text_main));
-                                v.label(RichText::new("Pure #000000 chrome for OLED screens while keeping white pages.").size(11.5).color(text_dim));
-                            });
-                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                if rt.checkbox(&mut self.options.amoled_mode, "").changed() {
-                                    dirty = true;
-                                }
-                            });
-                        });
-                        s.add_space(10.0);
-                        s.separator();
-                        s.add_space(10.0);
-
-                        s.horizontal(|h| {
-                            h.vertical(|v| {
                                 v.label(RichText::new("Reduce Glass Effects (T0 Solid)").strong().color(text_main));
                                 v.label(RichText::new("Uses opaque solid surfaces for lower GPU load.").size(11.5).color(text_dim));
                             });
@@ -869,9 +860,9 @@ impl UnifiedHomeState {
                         s.add_space(10.0);
 
                         for (title, sub, theme_ref) in [
-                            ("Doc Break Theme", "Word editor appearance (Light, Dark, or AMOLED).", &mut self.options.doc_theme),
-                            ("Slide Break Theme", "Presentation editor appearance (Light, Dark, or AMOLED).", &mut self.options.slide_theme),
-                            ("Eclipse Break Theme", "Spreadsheet editor appearance (Light, Dark, or AMOLED).", &mut self.options.sheet_theme),
+                            ("Doc Break Theme", "Word editor appearance (System, Light, or Dark).", &mut self.options.doc_theme),
+                            ("Slide Break Theme", "Presentation editor appearance (System, Light, or Dark).", &mut self.options.slide_theme),
+                            ("Eclipse Break Theme", "Spreadsheet editor appearance (System, Light, or Dark).", &mut self.options.sheet_theme),
                         ] {
                             s.horizontal(|h| {
                                 h.vertical(|v| {
@@ -889,14 +880,45 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.3.1 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.0 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
 
                         s.add_space(12.0);
-                        s.label(RichText::new("Typography & Fonts").strong().color(text_main));
-                        s.label(RichText::new("24 authentic open-source fonts bundled & active (Inter, Carlito, Caladea, Liberation, Roboto, URW Base 35).").size(12.0).color(text_dim));
+                        s.horizontal(|fh| {
+                            fh.vertical(|fv| {
+                                fv.label(RichText::new("Typography & Fonts").strong().color(text_main));
+                                fv.label(RichText::new("24 authentic open-source fonts bundled + custom user fonts.").size(11.5).color(text_dim));
+                            });
+                            fh.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.add(egui::Button::new(RichText::new("+ Add Font (.ttf/.otf)").size(12.0).color(Color32::WHITE)).fill(accent_blue).corner_radius(CornerRadius::same(8))).clicked() {
+                                    android_saf_bridge::launch_font_picker();
+                                }
+                            });
+                        });
+                        let udir = android_saf_bridge::user_fonts_dir();
+                        if let Ok(entries) = fs::read_dir(&udir) {
+                            let mut names: Vec<String> = entries
+                                .flatten()
+                                .filter_map(|e| e.file_name().into_string().ok())
+                                .collect();
+                            names.sort();
+                            if !names.is_empty() {
+                                s.add_space(6.0);
+                                for fname in names {
+                                    s.horizontal(|uh| {
+                                        uh.label(RichText::new(format!("• {fname}")).size(12.0).color(text_main));
+                                        uh.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                            if rt.small_button("Remove").clicked() {
+                                                let _ = fs::remove_file(udir.join(&fname));
+                                                action = HomeAction::ReloadUserFonts;
+                                            }
+                                        });
+                                    });
+                                }
+                            }
+                        }
 
                         s.add_space(12.0);
                         s.horizontal(|h| {
@@ -922,10 +944,86 @@ impl UnifiedHomeState {
             }
         }
 
+        // Document 3-Dot Menu Modal (Assign Tag/Section + Quick Actions)
+        if let Some(target_id) = self.menu_target_id.clone() {
+            if let Some(doc_snapshot) = self.docs.iter().find(|d| d.id == target_id).cloned() {
+                let mut keep_open = true;
+                egui::Window::new("Document Options")
+                    .title_bar(false)
+                    .collapsible(false)
+                    .resizable(false)
+                    .frame(Self::dark_modal_frame())
+                    .fixed_size(vec2(380.0, 320.0))
+                    .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                    .show(ui.ctx(), |w| {
+                        Self::apply_dark_hub_visuals(w);
+                        w.horizontal(|hdr| {
+                            hdr.label(RichText::new(&doc_snapshot.name).size(15.5).strong().color(text_main));
+                            hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(text_dim)).frame(false)).clicked() {
+                                    keep_open = false;
+                                }
+                            });
+                        });
+                        w.add_space(6.0);
+                        w.separator();
+                        w.add_space(8.0);
+                        w.label(RichText::new("ASSIGN TO SECTION / TAG").size(11.0).strong().color(text_dim));
+                        w.add_space(8.0);
+                        w.horizontal_wrapped(|wrap| {
+                            wrap.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            for (tag_name, dot_col) in ALL_TAGS {
+                                let selected = doc_snapshot.tag == *tag_name;
+                                let btn = egui::Button::new(
+                                    RichText::new(format!("•  {tag_name}")).size(13.0).color(if selected { Color32::WHITE } else { *dot_col }),
+                                )
+                                .fill(if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) })
+                                .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }))
+                                .corner_radius(CornerRadius::same(14));
+                                if wrap.add(btn).clicked() {
+                                    if let Some(d) = self.docs.iter_mut().find(|d| d.id == target_id) {
+                                        d.tag = (*tag_name).to_string();
+                                        self.save_index();
+                                        self.status_banner = Some(format!("Moved "{}" to {}", d.name, tag_name));
+                                    }
+                                    keep_open = false;
+                                }
+                            }
+                        });
+                        w.add_space(14.0);
+                        w.separator();
+                        w.add_space(10.0);
+                        w.horizontal_wrapped(|acts| {
+                            let pin_lbl = if doc_snapshot.pinned { "☆ Unpin Favorite" } else { "★ Pin to Favorites" };
+                            if acts.button(RichText::new(pin_lbl).color(text_main)).clicked() {
+                                if let Some(d) = self.docs.iter_mut().find(|d| d.id == target_id) {
+                                    d.pinned = !d.pinned;
+                                    self.save_index();
+                                }
+                                keep_open = false;
+                            }
+                            if acts.button(RichText::new("Rename").color(text_main)).clicked() {
+                                self.rename_target = Some((doc_snapshot.id.clone(), doc_snapshot.name.clone()));
+                                keep_open = false;
+                            }
+                            if acts.button(RichText::new("Delete").color(Color32::from_rgb(248, 113, 113))).clicked() {
+                                self.delete_target = Some(doc_snapshot.clone());
+                                keep_open = false;
+                            }
+                        });
+                    });
+                if !keep_open {
+                    self.menu_target_id = None;
+                }
+            } else {
+                self.menu_target_id = None;
+            }
+        }
+
         // Delete Confirmation Modal
         if let Some(doc) = self.delete_target.clone() {
             egui::Window::new("Delete Document?")
-                .frame(Self::dark_modal_frame(amoled))
+                .frame(Self::dark_modal_frame())
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
@@ -937,9 +1035,15 @@ impl UnifiedHomeState {
                             self.delete_target = None;
                         }
                         if h.button(RichText::new("Delete").color(Color32::from_rgb(248, 113, 113))).clicked() {
-                            let _ = fs::remove_file(self.data_dir.join(&doc.file_rel));
+                            if !doc.file_rel.is_empty() {
+                                let _ = fs::remove_file(self.data_dir.join(&doc.file_rel));
+                            }
                             self.docs.retain(|d| d.id != doc.id);
                             self.save_index();
+                            action = HomeAction::DocDeleted {
+                                name: doc.name.clone(),
+                                kind: doc.kind,
+                            };
                             self.delete_target = None;
                         }
                     });
@@ -951,7 +1055,7 @@ impl UnifiedHomeState {
             let mut keep_open = true;
             let mut commit = false;
             egui::Window::new("Rename Document")
-                .frame(Self::dark_modal_frame(amoled))
+                .frame(Self::dark_modal_frame())
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
@@ -1212,6 +1316,9 @@ impl UnifiedHomeState {
                             h.label(RichText::new(format!("{:.1} KB", doc.size_bytes as f64 / 1024.0)).size(12.0).color(text_dim));
 
                             h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.add(egui::Button::new(RichText::new("⋮").size(15.0).strong().color(text_main)).corner_radius(CornerRadius::same(6))).clicked() {
+                                    self.menu_target_id = Some(doc.id.clone());
+                                }
                                 if rt.small_button("Delete").clicked() {
                                     self.delete_target = Some(doc.clone());
                                 }
@@ -1472,7 +1579,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.3.1 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.4.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

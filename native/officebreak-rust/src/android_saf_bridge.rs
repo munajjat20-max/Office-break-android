@@ -28,6 +28,7 @@ pub enum NativeBridgeEvent {
     SwitchApp(i32),
     BackPressed,
     SystemThemeChanged(bool),
+    UserFontsChanged,
 }
 
 struct AndroidHost {
@@ -243,6 +244,19 @@ pub fn clipboard_set(text: &str) {
     let _ = env.exception_clear();
 }
 
+pub fn launch_font_picker() {
+    let Some(host) = HOST.get() else { return };
+    let Ok(mut env) = host.vm.attach_current_thread() else { return };
+    let _ = env.call_method(host.activity.as_obj(), "launchFontPicker", "()V", &[]);
+    let _ = env.exception_clear();
+}
+
+pub fn user_fonts_dir() -> PathBuf {
+    let dir = internal_data_dir().join("user_fonts");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 pub fn open_external_url(url: &str) {
     let Some(host) = HOST.get() else { return };
     let Ok(mut env) = host.vm.attach_current_thread() else { return };
@@ -370,5 +384,17 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     SYSTEM_DARK_MODE.store(dark, Ordering::Relaxed);
     if let Ok(mut q) = queue().lock() {
         q.push(NativeBridgeEvent::SystemThemeChanged(dark));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnUserFontsChanged<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _this: JClass<'local>,
+) {
+    if let Ok(mut q) = queue().lock() {
+        q.push(NativeBridgeEvent::UserFontsChanged);
     }
 }
