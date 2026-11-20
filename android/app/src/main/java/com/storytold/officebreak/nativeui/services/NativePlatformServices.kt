@@ -50,7 +50,7 @@ class NativePlatformServices(private val context: Context) {
     }
 
     fun speakText(text: String) {
-        val chunks = TtsSentenceSplitter.split(text, 3500)
+        val chunks = TtsSentenceSplitter.splitText(text, 3500)
         if (chunks.isEmpty()) return
         val engine = tts
         if (engine != null) {

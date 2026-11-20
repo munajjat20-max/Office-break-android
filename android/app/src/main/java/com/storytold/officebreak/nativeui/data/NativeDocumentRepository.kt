@@ -67,7 +67,15 @@ class NativeDocumentRepository(context: Context) {
         )
         db.upsert(record)
         try {
-            recentManager.recordRecent(record.id, uriStr, record.name, meta.mimeType, record.sizeBytes, true)
+            recentManager.recordRecent(
+                record.id,
+                uriStr,
+                record.name,
+                meta.mimeType,
+                record.sizeBytes,
+                true,
+                record.updatedAtMs
+            )
         } catch (_: Exception) {}
         _documents.value = db.getAll()
         return record
