@@ -466,7 +466,6 @@ fun NativeSheetEditorScreen(
             )
         }
     }
-}
 
     if (showPalette) {
         CommandPaletteDialog(
@@ -477,6 +476,7 @@ fun NativeSheetEditorScreen(
             onRunCommand = { id, params, label -> runGridCommand(id, params, label) }
         )
     }
+}
 
 private fun colIndexToLetters(index: Int): String {
     var idx = index
