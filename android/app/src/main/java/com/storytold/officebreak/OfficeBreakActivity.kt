@@ -2,22 +2,26 @@ package com.storytold.officebreak
 
 import android.app.Activity
 import android.app.NativeActivity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 /**
- * Office Break v3.0.0 — Pure Native Rust Activity (Zero WebView / Zero WebGL).
- *
- * Subclasses android.app.NativeActivity to provide:
- *  - Android Storage Access Framework (SAF) file open & save pickers for Rust Services
- *  - Incoming ACTION_VIEW / ACTION_EDIT ("Open with Office Break") intent routing
- *  - App shortcut routing (new_doc, new_sheet, new_slide, open_file)
+ * Office Break v3.1.0 — Pure Native Rust Activity (Zero WebView / Zero WebGL).
  */
 class OfficeBreakActivity : NativeActivity() {
 
@@ -25,7 +29,7 @@ class OfficeBreakActivity : NativeActivity() {
         private const val TAG = "OfficeBreakNative"
         private const val REQ_OPEN_DOCUMENT = 4101
         private const val REQ_CREATE_DOCUMENT = 4102
-        const val MAX_FILE_BYTES = 512L * 1024L * 1024L // 512 MB cap
+        const val MAX_FILE_BYTES = 512L * 1024L * 1024L
 
         init {
             System.loadLibrary("officebreak_native")
@@ -80,7 +84,6 @@ class OfficeBreakActivity : NativeActivity() {
         }
     }
 
-    /** Called from Rust JNI (`android_saf_bridge.rs`) when user taps Open / Insert Picture. */
     @Suppress("unused")
     fun launchOpenPicker(appHint: Int, purpose: String, reqId: Long) {
         pendingOpenAppHint = appHint
@@ -106,7 +109,6 @@ class OfficeBreakActivity : NativeActivity() {
         }
     }
 
-    /** Called from Rust JNI (`android_saf_bridge.rs`) when user taps Save / Export. */
     @Suppress("unused")
     fun launchSavePicker(suggestedName: String, bytes: ByteArray) {
         pendingSaveName = suggestedName.ifBlank { "Document.docx" }
@@ -125,6 +127,78 @@ class OfficeBreakActivity : NativeActivity() {
                 Log.e(TAG, "Failed to launch save picker", e)
                 pendingSaveBytes = null
                 showToast("Could not open save picker: ${e.message}")
+            }
+        }
+    }
+
+    @Suppress("unused")
+    fun printPdfBytes(jobName: String, pdfBytes: ByteArray) {
+        val safeName = jobName.ifBlank { "Office Break Document" }
+        runOnUiThread {
+            try {
+                val pm = getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                if (pm == null) {
+                    showToast("Android Print service unavailable")
+                    return@runOnUiThread
+                }
+                val adapter = object : PrintDocumentAdapter() {
+                    override fun onLayout(
+                        oldAttributes: PrintAttributes?,
+                        newAttributes: PrintAttributes?,
+                        cancellationSignal: CancellationSignal?,
+                        callback: LayoutResultCallback?,
+                        extras: Bundle?
+                    ) {
+                        if (cancellationSignal?.isCanceled == true) {
+                            callback?.onLayoutCancelled()
+                            return
+                        }
+                        val info = PrintDocumentInfo.Builder(safeName)
+                            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                            .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                            .build()
+                        callback?.onLayoutFinished(info, true)
+                    }
+
+                    override fun onWrite(
+                        pages: Array<out PageRange>?,
+                        destination: ParcelFileDescriptor?,
+                        cancellationSignal: CancellationSignal?,
+                        callback: WriteResultCallback?
+                    ) {
+                        if (cancellationSignal?.isCanceled == true) {
+                            callback?.onWriteCancelled()
+                            return
+                        }
+                        try {
+                            FileOutputStream(destination?.fileDescriptor).use { out ->
+                                out.write(pdfBytes)
+                                out.flush()
+                            }
+                            callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                        } catch (e: Exception) {
+                            callback?.onWriteFailed(e.message)
+                        }
+                    }
+                }
+                pm.print(safeName, adapter, null)
+            } catch (e: Exception) {
+                Log.e(TAG, "Print failed", e)
+                showToast("Print failed: ${e.message}")
+            }
+        }
+    }
+
+    @Suppress("unused")
+    fun openExternalUrl(url: String) {
+        runOnUiThread {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                showToast("No app found to open link")
             }
         }
     }

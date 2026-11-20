@@ -1,3 +1,15 @@
+## [3.1.0] — Native Unified Home + Full PDF/Format Export & PrintManager
+
+### Fixed
+- **PDF & Multi-Format Export Bug:** Wired `WordServices::file_dialog` + `pick_save` (WordCraft), `GridServices::pick_save` (GridCraft), and `DeckServices::pick_save` (DeckCraft) to staged temporary export files that immediately trigger Android SAF `ACTION_CREATE_DOCUMENT`, fixing `.pdf` and all other export formats.
+- **Native Printing:** Wired `WordServices::print_native` to `OfficeBreakActivity.printPdfBytes()` via Android `PrintManager`.
+
+### Added
+- **Native `egui` Unified Home (`unified_home.rs`):**
+  - Default landing screen (`Home` tab) with dark-slate sidebar (`+ Create`, `My documents`, `Recent documents`, `Favorites`, `Recover`, `Suite Modules`, `Tags`, `Export & Print`, `Info & Protect`, `Options`, `About & Licenses`).
+  - All 18 templates/themes (`Doc Break` 5, `Eclipse Break` 4, `Slide Break` 9) wired via `ControlRequest` and `gridcraft_engine::sample::build`.
+  - Persistent local document library (`internal_data_path/library/`), auto-recovery snapshots, document properties & password encryption, and one-tap export to all formats.
+
 ## [3.0.0] — Pure Native Rust 3-in-1 PC Suite (Zero WebGL / Zero WebView)
 
 ### Removed

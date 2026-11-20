@@ -1,5 +1,6 @@
 #![cfg(target_os = "android")]
 
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use android_activity::AndroidApp;
@@ -29,6 +30,7 @@ pub enum NativeBridgeEvent {
 struct AndroidHost {
     vm: JavaVM,
     activity: GlobalRef,
+    data_dir: PathBuf,
 }
 
 static HOST: OnceLock<AndroidHost> = OnceLock::new();
@@ -42,6 +44,9 @@ pub fn init_android_bridge(app: &AndroidApp) {
     if HOST.get().is_some() {
         return;
     }
+    let data_dir = app
+        .internal_data_path()
+        .unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
     let vm_ptr = app.vm_as_ptr() as *mut jni::sys::JavaVM;
     let activity_ptr = app.activity_as_ptr() as jni::sys::jobject;
     if vm_ptr.is_null() || activity_ptr.is_null() {
@@ -66,7 +71,6 @@ pub fn init_android_bridge(app: &AndroidApp) {
             };
             let borrowed = JObject::from_raw(activity_ptr);
             let res = env.new_global_ref(&borrowed);
-            // Do not delete the borrowed NativeActivity reference
             std::mem::forget(borrowed);
             match res {
                 Ok(g) => g,
@@ -79,8 +83,15 @@ pub fn init_android_bridge(app: &AndroidApp) {
         let _ = HOST.set(AndroidHost {
             vm,
             activity: global_activity,
+            data_dir,
         });
     }
+}
+
+pub fn internal_data_dir() -> PathBuf {
+    HOST.get()
+        .map(|h| h.data_dir.clone())
+        .unwrap_or_else(|| PathBuf::from("/data/local/tmp"))
 }
 
 pub fn launch_open_picker(app_hint: i32, purpose: &str, req_id: u64) {
@@ -89,7 +100,6 @@ pub fn launch_open_picker(app_hint: i32, purpose: &str, req_id: u64) {
         return;
     };
     let Ok(mut env) = host.vm.attach_current_thread() else {
-        log::error!("OfficeBreak SAF bridge: failed to attach thread for open picker");
         return;
     };
     let Ok(j_purpose) = env.new_string(purpose) else {
@@ -139,6 +149,54 @@ pub fn launch_save_picker(suggested_name: &str, bytes: &[u8]) -> Result<(), Stri
         format!("launchSavePicker JNI error: {e}")
     })?;
     Ok(())
+}
+
+pub fn launch_print_pdf(job_name: &str, pdf_bytes: &[u8]) -> Result<(), String> {
+    let host = HOST
+        .get()
+        .ok_or_else(|| "Android Print bridge not initialized".to_string())?;
+    let mut env = host
+        .vm
+        .attach_current_thread()
+        .map_err(|e| format!("JNI attach failed: {e}"))?;
+    let j_name = env
+        .new_string(job_name)
+        .map_err(|e| format!("JNI string failed: {e}"))?;
+    let j_bytes = env
+        .byte_array_from_slice(pdf_bytes)
+        .map_err(|e| format!("JNI byte array failed: {e}"))?;
+    let name_obj = JObject::from(j_name);
+    let bytes_obj = JObject::from(j_bytes);
+
+    env.call_method(
+        host.activity.as_obj(),
+        "printPdfBytes",
+        "(Ljava/lang/String;[B)V",
+        &[JValue::Object(&name_obj), JValue::Object(&bytes_obj)],
+    )
+    .map_err(|e| {
+        let _ = env.exception_clear();
+        format!("printPdfBytes JNI error: {e}")
+    })?;
+    Ok(())
+}
+
+pub fn open_external_url(url: &str) {
+    let Some(host) = HOST.get() else { return };
+    let Ok(mut env) = host.vm.attach_current_thread() else {
+        return;
+    };
+    let Ok(j_url) = env.new_string(url) else {
+        return;
+    };
+    let url_obj = JObject::from(j_url);
+    let _ = env.call_method(
+        host.activity.as_obj(),
+        "openExternalUrl",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&url_obj)],
+    );
+    let _ = env.exception_clear();
 }
 
 pub fn drain_events() -> Vec<NativeBridgeEvent> {

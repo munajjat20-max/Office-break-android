@@ -1,9 +1,9 @@
 [package]
 name = "officebreak_native"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Office Break v3.0.0 — 100% Native Android Rust 3-in-1 PC Suite (WordCraft + GridCraft + DeckCraft ui-egui on wgpu)"
+description = "Office Break v3.1.0 — 100% Native Android Rust 3-in-1 PC Suite with Unified Home + SAF Export/Print"
 
 [lib]
 name = "officebreak_native"
@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 [dependencies]
 jni = "0.21"
 log = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 gridcraft-engine = { path = "../upstream/gridcraft/crates/engine" }
 gridcraft-ui-egui = { path = "../upstream/gridcraft/crates/ui-egui" }
