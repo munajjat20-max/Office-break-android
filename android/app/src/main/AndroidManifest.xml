@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Package visibility queries for Android 11+ (API 30+) TTS and SpeechRecognizer -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
@@ -23,26 +22,32 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
-        <!-- Phase 5 Native Cutover: Jetpack Compose + Rust Suite is now the default launcher -->
+        <!-- Phase 6: True 100% Native Rust PC Suite (WordCraft + GridCraft + DeckCraft ui-egui on wgpu) -->
         <activity
-            android:name=".nativeui.NativeShellActivity"
+            android:name="android.app.NativeActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection"
             android:exported="true"
             android:hardwareAccelerated="true"
-            android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize">
+            android:launchMode="singleTask">
+
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="officebreak_native" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Legacy WebView/WebGL fallback activity (kept accessible from Settings & Editor fallback button) -->
+        <!-- Coexisting Jetpack Compose Hub -->
+        <activity
+            android:name=".nativeui.NativeShellActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Legacy WebView Activity (kept only for file VIEW/EDIT intents until native SAF bridge is wired into NativeActivity) -->
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection"
@@ -51,7 +56,6 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustPan">
 
-            <!-- VIEW / EDIT Intent Filter for Documents, Spreadsheets, Presentations & PDFs -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.EDIT" />
@@ -74,36 +78,6 @@
                 <data android:mimeType="application/vnd.ms-powerpoint" />
                 <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
                 <data android:mimeType="application/pdf" />
-            </intent-filter>
-
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.EDIT" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:mimeType="application/octet-stream" />
-            </intent-filter>
-
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
-                <data android:mimeType="application/msword" />
-                <data android:mimeType="application/vnd.oasis.opendocument.text" />
-                <data android:mimeType="application/rtf" />
-                <data android:mimeType="text/markdown" />
-                <data android:mimeType="text/plain" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-                <data android:mimeType="application/vnd.ms-excel" />
-                <data android:mimeType="text/csv" />
-                <data android:mimeType="text/tab-separated-values" />
-                <data android:mimeType="application/vnd.oasis.opendocument.spreadsheet" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
-                <data android:mimeType="application/vnd.ms-powerpoint" />
-                <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
 

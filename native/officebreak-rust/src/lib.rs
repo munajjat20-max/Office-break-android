@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android_pc_suite;
 mod deckcraft_bridge;
 mod gridcraft_bridge;
 mod wordcraft_bridge;
@@ -34,7 +36,7 @@ pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBr
     let info = EngineInfo {
         engine: "officebreak_native",
         version: "2.6.6",
-        backend: "wordcraft-0.18.1+gridcraft-0.19.1+deckcraft-0.18.1",
+        backend: "wordcraft-0.18.1+gridcraft-0.19.1+deckcraft-0.18.1+wgpu",
         arch: std::env::consts::ARCH,
     };
     let json = serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_string());
@@ -73,8 +75,6 @@ pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBr
     let json = dc_list_commands_json();
     to_jstring(&mut env, &json)
 }
-
-// --- WordCraft v0.18.1 ---
 
 #[no_mangle]
 pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeWcOpen<
@@ -149,8 +149,6 @@ pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBr
         .unwrap_or(std::ptr::null_mut())
 }
 
-// --- GridCraft v0.19.1 ---
-
 #[no_mangle]
 pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeGcOpen<
     'local,
@@ -206,8 +204,6 @@ pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBr
         .map(|a| a.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
-
-// --- DeckCraft v0.18.1 ---
 
 #[no_mangle]
 pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeDcOpen<

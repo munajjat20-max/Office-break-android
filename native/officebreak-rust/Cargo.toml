@@ -3,7 +3,7 @@ name = "officebreak_native"
 version = "2.6.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Phase 4B-3 Full Native Rust Office Suite Engine (WordCraft v0.18.1 + GridCraft v0.19.1 + DeckCraft v0.18.1) for Office Break Android"
+description = "Office Break Native Android Rust 3-in-1 PC Suite (WordCraft + GridCraft + DeckCraft ui-egui on wgpu)"
 
 [lib]
 name = "officebreak_native"
@@ -13,18 +13,47 @@ crate-type = ["cdylib"]
 jni = "0.21"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+log = "0.4"
+
 gridcraft-engine = { path = "../upstream/gridcraft/crates/engine" }
 gridcraft-core = { path = "../upstream/gridcraft/crates/core" }
 gridcraft-model = { path = "../upstream/gridcraft/crates/model" }
+gridcraft-ui-egui = { path = "../upstream/gridcraft/crates/ui-egui" }
+
 wordcraft-engine = { path = "../upstream/wordcraft/crates/engine" }
 wordcraft-doc = { path = "../upstream/wordcraft/crates/doc" }
 wordcraft-render = { path = "../upstream/wordcraft/crates/render" }
+wordcraft-ui-egui = { path = "../upstream/wordcraft/crates/ui-egui" }
+
 deckcraft-engine = { path = "../upstream/deckcraft/crates/engine" }
 deckcraft-pptx = { path = "../upstream/deckcraft/crates/pptx" }
 deckcraft-pdf = { path = "../upstream/deckcraft/crates/pdf" }
+deckcraft-ui-egui = { path = "../upstream/deckcraft/crates/ui-egui" }
+
+egui = { version = "0.37", features = ["default_fonts", "monochrome_emoji_fonts"] }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "android-native-activity"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.14"
 
 [patch.crates-io]
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_extras = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
 
 [profile.release]
 opt-level = "z"
