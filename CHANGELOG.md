@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.6.7] — Unified Home + Shared Font Library
+
+### Fixed
+- **`.readFile` Open Crash (T1 / Problem C):** Replaced unguarded `window.OfficeBreakAndroid.readFile(info)` in `index.html` with resilient `obReadAndroidFileBytes(info)` supporting bridge, parent bridge, inline bytes/base64, and direct `ObNative.readChunk` fallback plus clean actionable error reporting. Added `tests/test_readfile_open.js` covering `.docx`, `.xlsx`, and `.pptx`.
+- **Native Rust `□□□□` Tofu Boxes (T3 / F4):** Fixed the shared `egui::Context` font-family collision in `native/officebreak-rust/src/android_pc_suite.rs` by building and enforcing a unified `egui::FontDefinitions` registering all 14 custom `FontFamily::Name` keys used by WordCraft (`medium`, `semibold`), GridCraft (`ui`, `ui-bold`, `cell*`, `serif`, `mono`, `math*`), and DeckCraft (`bold`) from authentic bundled open-source fonts. Also improved top bar button text contrast (`A-`, `A+`, `Keyboard`).
+
+### Added
+- **Shared Font Library (T3 / F1–F6):**
+  - Purged 33 name-rewritten proprietary impersonation font files and `OfficeBreak-Popular.ttc`; retained 24 authentic open-source fonts in `fonts/`.
+  - Added machine-readable `fonts/manifest.json` with license metadata, roles, metric-compatibility tags, and explicit `aliases` (including `Aptos -> Carlito` marked `approximate: true`).
+  - Added single shared font loader `ob-fonts.js` (cached per session across hub and all 3 engine iframes) and wired it into `index.html`, all 3 engine HTMLs, and `android/app/build.gradle` `syncWebAssets`.
+  - Added `scripts/check_fonts.py` (`fontTools` real `cmap` glyph coverage, internal `name` table verification, license checks, and native Rust family checks) and wired it + `tests/test_readfile_open.js` into `.github/workflows/build.yml`.
+- **Unified Home Routing & Audit (T0, T2):** Added `UNIFIED_AUDIT.md`, wired `ob-go-home` iframe-to-hub routing in `index.html`, and updated `FONTS-NOTICE.md`, `NOTICE.md`, `README.md`, and `REPORT.md`.
+
 ## [2.6.6] - 2026-11-20 (Molten Silica Edition)
 ### Added
 - **MS-MOTION-001 Dynamic Animation System (`molten-motion.js`, `index.html`, `docs/MS_MOTION_AUDIT.md`, `tests/test_molten_motion.js`)**: Added demand-driven spring-damper press/release physics (`M2`/`M3`), 1:1 pointer tracking + specular/refraction highlights (`M4`/`M7`/`M8`), FLIP selection morphing (`M5`), trigger-origin modal expansion (`M6`), subtle CSS idle glint (`M1`), adaptive quality, `visibilitychange` pause/resume, `prefers-reduced-motion` / `T0` fallback, and WebGL2 context-loss/restore recovery.

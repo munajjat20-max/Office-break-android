@@ -1,9 +1,11 @@
 #![cfg(target_os = "android")]
 
+use std::sync::Arc;
+
 use android_activity::AndroidApp;
 use deckcraft_engine::Session as DeckSession;
 use deckcraft_ui_egui::{Services as DeckServices, SlideApp};
-use egui::{Color32, RichText};
+use egui::{Color32, FontData, FontDefinitions, FontFamily, RichText};
 use gridcraft_engine::Session as GridSession;
 use gridcraft_ui_egui::{Services as GridServices, SheetApp};
 use wordcraft_doc::Document as WordDocument;
@@ -17,6 +19,128 @@ enum ActiveSuiteApp {
     SlideBreak,
 }
 
+/// Builds a single unified `egui::FontDefinitions` shared across Doc Break (WordCraft),
+/// Eclipse Break (GridCraft), and Slide Break (DeckCraft).
+///
+/// Root cause fixed in v2.6.7 (F4): All three upstream apps share one `egui::Context`,
+/// and each calls `ctx.set_fonts(...)` with disjoint `FontFamily::Name(...)` keys:
+/// - WordCraft: `"medium"`, `"semibold"`
+/// - GridCraft: `"ui"`, `"ui-bold"`, `"cell"`, `"cell-bold"`, `"cell-italic"`,
+///              `"cell-bold-italic"`, `"serif"`, `"mono"`, `"math"`, `"math-italic"`, `"math-bold"`
+/// - DeckCraft: `"bold"`
+///
+/// Registering all families from authentic open-source fonts in `fonts/` and re-applying
+/// whenever a sub-app overwrites `ctx`'s font table eliminates all `□□□□` tofu boxes.
+fn build_unified_font_definitions() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+
+    let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
+        fonts
+            .font_data
+            .insert(name.into(), Arc::new(FontData::from_static(bytes)));
+    };
+
+    // Authentic open-source fonts from repo root `fonts/` (no Microsoft fonts, no renamed internals)
+    add(&mut fonts, "ob_inter_regular", include_bytes!("../../../fonts/Inter-Regular.otf"));
+    add(&mut fonts, "ob_inter_bold", include_bytes!("../../../fonts/Inter-Bold.otf"));
+    add(&mut fonts, "ob_carlito_regular", include_bytes!("../../../fonts/Carlito-Regular.ttf"));
+    add(&mut fonts, "ob_carlito_bold", include_bytes!("../../../fonts/Carlito-Bold.ttf"));
+    add(&mut fonts, "ob_carlito_italic", include_bytes!("../../../fonts/Carlito-Italic.ttf"));
+    add(&mut fonts, "ob_liberation_sans", include_bytes!("../../../fonts/LiberationSans-Regular.ttf"));
+    add(&mut fonts, "ob_liberation_sans_bold", include_bytes!("../../../fonts/LiberationSans-Bold.ttf"));
+    add(&mut fonts, "ob_liberation_serif", include_bytes!("../../../fonts/LiberationSerif-Regular.ttf"));
+    add(&mut fonts, "ob_liberation_mono", include_bytes!("../../../fonts/LiberationMono-Regular.ttf"));
+    add(&mut fonts, "ob_roboto_regular", include_bytes!("../../../fonts/Roboto-Regular.ttf"));
+
+    let default_prop_tail: Vec<String> = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let default_mono_tail: Vec<String> = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+
+    let with_tail = |head: &[&str], tail: &[String]| -> Vec<String> {
+        let mut chain: Vec<String> = head.iter().map(|s| (*s).to_string()).collect();
+        for item in tail {
+            if !chain.contains(item) {
+                chain.push(item.clone());
+            }
+        }
+        chain
+    };
+
+    let ui_regular = with_tail(
+        &["ob_inter_regular", "ob_carlito_regular", "ob_liberation_sans", "ob_roboto_regular"],
+        &default_prop_tail,
+    );
+    let ui_bold = with_tail(
+        &["ob_inter_bold", "ob_carlito_bold", "ob_liberation_sans_bold", "ob_inter_regular"],
+        &default_prop_tail,
+    );
+    let cell_regular = with_tail(
+        &["ob_carlito_regular", "ob_liberation_sans", "ob_inter_regular"],
+        &default_prop_tail,
+    );
+    let cell_bold = with_tail(
+        &["ob_carlito_bold", "ob_liberation_sans_bold", "ob_inter_bold"],
+        &default_prop_tail,
+    );
+    let cell_italic = with_tail(
+        &["ob_carlito_italic", "ob_carlito_regular", "ob_inter_regular"],
+        &default_prop_tail,
+    );
+    let serif_chain = with_tail(
+        &["ob_liberation_serif", "ob_carlito_regular", "ob_inter_regular"],
+        &default_prop_tail,
+    );
+    let mono_chain = with_tail(&["ob_liberation_mono"], &default_mono_tail);
+
+    // Core egui families
+    fonts.families.insert(FontFamily::Proportional, ui_regular.clone());
+    fonts.families.insert(FontFamily::Monospace, mono_chain.clone());
+
+    // WordCraft custom families
+    fonts.families.insert(FontFamily::Name("medium".into()), ui_regular.clone());
+    fonts.families.insert(FontFamily::Name("semibold".into()), ui_bold.clone());
+
+    // DeckCraft custom family
+    fonts.families.insert(FontFamily::Name("bold".into()), ui_bold.clone());
+
+    // GridCraft custom families
+    fonts.families.insert(FontFamily::Name("ui".into()), ui_regular);
+    fonts.families.insert(FontFamily::Name("ui-bold".into()), ui_bold.clone());
+    fonts.families.insert(FontFamily::Name("cell".into()), cell_regular);
+    fonts.families.insert(FontFamily::Name("cell-bold".into()), cell_bold.clone());
+    fonts.families.insert(FontFamily::Name("cell-italic".into()), cell_italic.clone());
+    fonts.families.insert(FontFamily::Name("cell-bold-italic".into()), cell_bold.clone());
+    fonts.families.insert(FontFamily::Name("serif".into()), serif_chain.clone());
+    fonts.families.insert(FontFamily::Name("mono".into()), mono_chain);
+    fonts.families.insert(FontFamily::Name("math".into()), serif_chain);
+    fonts.families.insert(FontFamily::Name("math-italic".into()), cell_italic);
+    fonts.families.insert(FontFamily::Name("math-bold".into()), cell_bold);
+
+    fonts
+}
+
+fn ensure_unified_fonts(ctx: &egui::Context, unified: &FontDefinitions) {
+    let missing = ctx.fonts_mut(|f| {
+        let families = f.families();
+        !families.contains(&FontFamily::Name("medium".into()))
+            || !families.contains(&FontFamily::Name("semibold".into()))
+            || !families.contains(&FontFamily::Name("ui".into()))
+            || !families.contains(&FontFamily::Name("ui-bold".into()))
+            || !families.contains(&FontFamily::Name("cell".into()))
+            || !families.contains(&FontFamily::Name("bold".into()))
+    });
+    if missing {
+        ctx.set_fonts(unified.clone());
+    }
+}
+
 struct OfficeBreakPcSuite {
     active: ActiveSuiteApp,
     word: WordApp,
@@ -24,10 +148,14 @@ struct OfficeBreakPcSuite {
     slide: SlideApp,
     android_app: AndroidApp,
     ui_zoom: f32,
+    unified_fonts: FontDefinitions,
 }
 
 impl OfficeBreakPcSuite {
     fn new(cc: &eframe::CreationContext<'_>, android_app: AndroidApp) -> Self {
+        let unified_fonts = build_unified_font_definitions();
+        cc.egui_ctx.set_fonts(unified_fonts.clone());
+
         let word = WordApp::new(WordSession::new(WordDocument::new()), WordServices::default());
 
         let mut grid_session = GridSession::new();
@@ -44,6 +172,7 @@ impl OfficeBreakPcSuite {
             slide,
             android_app,
             ui_zoom: 1.0,
+            unified_fonts,
         }
     }
 }
@@ -56,6 +185,7 @@ impl eframe::App for OfficeBreakPcSuite {
             ActiveSuiteApp::EclipseBreak => self.sheet.logic(ctx),
             ActiveSuiteApp::SlideBreak => self.slide.logic(ctx),
         }
+        ensure_unified_fonts(ctx, &self.unified_fonts);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -119,13 +249,14 @@ impl eframe::App for OfficeBreakPcSuite {
 
                     h.separator();
 
-                    if h.button("A-").clicked() {
+                    let btn_color = Color32::from_rgb(226, 232, 240);
+                    if h.button(RichText::new("A-").color(btn_color)).clicked() {
                         self.ui_zoom = (self.ui_zoom - 0.1).clamp(0.65, 1.6);
                     }
-                    if h.button("A+").clicked() {
+                    if h.button(RichText::new("A+").color(btn_color)).clicked() {
                         self.ui_zoom = (self.ui_zoom + 0.1).clamp(0.65, 1.6);
                     }
-                    if h.button("Keyboard").clicked() {
+                    if h.button(RichText::new("Keyboard").color(btn_color)).clicked() {
                         self.android_app.show_soft_input(true);
                     }
                 });
@@ -137,6 +268,7 @@ impl eframe::App for OfficeBreakPcSuite {
             ActiveSuiteApp::EclipseBreak => self.sheet.ui(ui),
             ActiveSuiteApp::SlideBreak => self.slide.ui(ui),
         }
+        ensure_unified_fonts(ui.ctx(), &self.unified_fonts);
     }
 }
 

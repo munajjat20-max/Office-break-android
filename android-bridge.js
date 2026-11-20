@@ -1,11 +1,11 @@
 /*!
- * Office Break v2.6.6 — Android Native Bridge Facade (N12, N5-N10, N2, N13, C3)
+ * Office Break v2.6.7 — Android Native Bridge Facade (N12, N5-N10, N2, N13, C3)
  * Single source of truth for version display and JS <-> Android native communication.
  */
 (function (global) {
   "use strict";
 
-  var OFFICE_BREAK_VERSION = "2.6.6";
+  var OFFICE_BREAK_VERSION = "2.6.7";
   global.OFFICE_BREAK_VERSION = OFFICE_BREAK_VERSION;
 
   var MAX_FILE_SIZE_BYTES = 512 * 1024 * 1024; // 512 MB cap (N5)

@@ -14,3 +14,7 @@ Office Break ships open-source fonts under `fonts/` (and `fonts/OfficeBreak-Popu
 - **Apache License 2.0 (`licenses/Apache-2.0.txt`)**: Roboto.
 - **GNU AGPL v3.0 with Font Exception (`licenses/AGPL-3.0-Font-Exception.txt`)**: URW++ Base35 fonts (C059, P052, URW Bookman, URW Gothic, Z003, and URW++ derivatives mapped to Helvetica, Palatino Linotype, Bookman Old Style, Georgia, Garamond, and Trebuchet MS).
 - **Bitstream Vera / DejaVu License (`licenses/Bitstream-Vera-DejaVu.txt`)**: DejaVu Sans and DejaVu Sans Mono derivatives (mapped to Consolas, Tahoma, and Verdana).
+
+## Shared Font Library (v2.6.7)
+
+All bundled fonts are authentic open-source fonts indexed in `fonts/manifest.json` and documented with full license attributions and approximate-substitution disclosures in `FONTS-NOTICE.md` (license texts in `licenses/`). No Microsoft fonts and no name-rewritten font binaries are distributed.

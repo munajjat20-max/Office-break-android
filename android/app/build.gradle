@@ -12,8 +12,8 @@ android {
         applicationId "com.storytold.officebreak.molten"
         minSdk 29
         targetSdk 36
-        versionCode 266
-        versionName "2.6.6"
+        versionCode 267
+        versionName "2.6.7"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -71,6 +71,7 @@ tasks.register('syncWebAssets', Copy) {
         include 'index.html'
         include 'migrate.html'
         include 'android-bridge.js'
+        include 'ob-fonts.js'
         include 'office-break-shared.js'
         include 'molten-motion.js'
         include 'docbreak-engine.html'

@@ -1,4 +1,4 @@
-# Office Break v2.6.6
+# Office Break v2.6.7
 
 **Office Break** (`com.storytold.officebreak`, developed by **Zenithal**) is an offline-first, AMOLED True-Black (`#000000`) 3-in-1 Android & WebAssembly Office Suite combining:
 
@@ -43,3 +43,7 @@ export OB_KEY_PASSWORD="your_key_password"
 
 ## Font Attribution & Licenses
 Office Break bundles open-source fonts in `fonts/` and `fonts/OfficeBreak-Popular.ttc` under the SIL Open Font License 1.1, Apache License 2.0, GNU AGPL v3.0 with Font Exception (URW++ Base35), and Bitstream Vera / DejaVu licenses. Only Liberation Sans/Serif/Mono, Carlito, Caladea, Nimbus Sans, and P052 are metric-compatible with the desktop font names they substitute; see [`FONTS-NOTICE.md`](./FONTS-NOTICE.md) and [`NOTICE.md`](./NOTICE.md) for the complete font table and license texts in `licenses/`.
+
+## Shared Font Library (v2.6.7)
+
+Office Break bundles 24 authentic open-source font files in `fonts/` indexed by `fonts/manifest.json` and loaded once per session via `ob-fonts.js` (WebView) and `build_unified_font_definitions()` in `native/officebreak-rust/src/android_pc_suite.rs` (native Rust PC suite). Run `python3 scripts/check_fonts.py` to audit font metadata, licenses, and glyph coverage.

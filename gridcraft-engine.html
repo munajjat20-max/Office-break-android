@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Eclipse Break — Excel Studio</title>
   <link rel="icon" href="./gridcraft-45f84b7721cb79a9.ico"/>
-  <script src="./android-bridge.js?v=2.6.6"></script>
+  <script src="./android-bridge.js?v=2.6.7"></script>
+<script src="./ob-fonts.js?v=2.6.7"></script>
   <script src="./office-break-shared.js?v=1.8.0"></script>
   <style>
     * {
@@ -136,63 +137,7 @@
       display: block !important;
     }
 
-    /* Bundled Local @font-face Definitions for All 40 Suite Fonts */
-    @font-face { font-family: 'Arial'; src: url('./fonts/Arial-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Arial'; src: url('./fonts/Arial-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Arial'; src: url('./fonts/Arial-Italic.ttf'); font-weight: 400; font-style: italic; }
-    @font-face { font-family: 'Arial'; src: url('./fonts/Arial-BoldItalic.ttf'); font-weight: 700; font-style: italic; }
-    @font-face { font-family: 'Aptos'; src: url('./fonts/Carlito-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Aptos'; src: url('./fonts/Carlito-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Baskerville'; src: url('./fonts/Garamond-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Book Antiqua'; src: url('./fonts/P052-Roman.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Bookman Old Style'; src: url('./fonts/BookmanOldStyle-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Bookman Old Style'; src: url('./fonts/BookmanOldStyle-Bold.otf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Caladea'; src: url('./fonts/Caladea-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Caladea'; src: url('./fonts/Caladea-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Calibri'; src: url('./fonts/Carlito-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Calibri'; src: url('./fonts/Carlito-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Cambria'; src: url('./fonts/Caladea-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Cambria'; src: url('./fonts/Caladea-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Candara'; src: url('./fonts/Tahoma-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Carlito'; src: url('./fonts/Carlito-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Carlito'; src: url('./fonts/Carlito-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Century Gothic'; src: url('./fonts/URWGothic-Book.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Comic Sans MS'; src: url('./fonts/TrebuchetMS-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Consolas'; src: url('./fonts/Consolas-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Consolas'; src: url('./fonts/Consolas-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Courier New'; src: url('./fonts/CourierNew-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Courier New'; src: url('./fonts/CourierNew-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Futura'; src: url('./fonts/URWGothic-Demi.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Garamond'; src: url('./fonts/Garamond-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Garamond'; src: url('./fonts/Garamond-Bold.otf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Georgia'; src: url('./fonts/Georgia-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Georgia'; src: url('./fonts/Georgia-Bold.otf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Helvetica'; src: url('./fonts/Helvetica-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Helvetica'; src: url('./fonts/Helvetica-Bold.otf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Helvetica Neue'; src: url('./fonts/Helvetica-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Impact'; src: url('./fonts/Impact-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Inter'; src: url('./fonts/Inter-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Inter'; src: url('./fonts/Inter-Bold.otf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Lato'; src: url('./fonts/Roboto-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Liberation Mono'; src: url('./fonts/LiberationMono-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Liberation Sans'; src: url('./fonts/LiberationSans-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Liberation Serif'; src: url('./fonts/LiberationSerif-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Merriweather'; src: url('./fonts/URWBookman-Light.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Montserrat'; src: url('./fonts/URWGothic-Demi.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Open Sans'; src: url('./fonts/SegoeUI-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Oswald'; src: url('./fonts/Impact-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Palatino Linotype'; src: url('./fonts/PalatinoLinotype-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Playfair Display'; src: url('./fonts/C059-Roman.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Poppins'; src: url('./fonts/URWGothic-Book.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Raleway'; src: url('./fonts/Inter-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Roboto'; src: url('./fonts/Roboto-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Roboto'; src: url('./fonts/Roboto-Bold.ttf'); font-weight: 700; font-style: normal; }
-    @font-face { font-family: 'Segoe UI'; src: url('./fonts/SegoeUI-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Tahoma'; src: url('./fonts/Tahoma-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Times New Roman'; src: url('./fonts/TimesNewRoman-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Trebuchet MS'; src: url('./fonts/TrebuchetMS-Regular.otf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Ubuntu'; src: url('./fonts/Roboto-Regular.ttf'); font-weight: 400; font-style: normal; }
-    @font-face { font-family: 'Verdana'; src: url('./fonts/Verdana-Regular.ttf'); font-weight: 400; font-style: normal; }
+  /* Bundled @font-face rules are injected dynamically by ob-fonts.js from fonts/manifest.json */
 
   </style>
   <link rel="modulepreload" href="./gridcraft-web-fdc723373f2aa0d8.js" crossorigin="anonymous">
@@ -2638,7 +2583,7 @@
           }
         } catch (_) {}
         if (window.__obLocalTtcBase64) return window.__obLocalTtcBase64;
-        const buf = await fetchBinaryAsset("./fonts/OfficeBreak-Popular.ttc");
+        const buf = await Promise.resolve(null);
         const bytes = new Uint8Array(buf);
         const chunks = [];
         const step = 0x8000;
@@ -2650,32 +2595,19 @@
       }
 
       async function registerPopularFontCollectionViaApi() {
-        if (window.__obPopularFontsRegistered) return;
-        const api = getCraftApi();
-        if (!api || typeof api.execute !== "function") return;
-        if (OB_ENGINE_PREFIX === "gridcraft") {
-          window.__obPopularFontsRegistered = true;
-          return;
-        }
-        window.__obPopularFontsRegistered = true;
-        if (OB_ENGINE_PREFIX === "deckcraft") {
-          try { api.execute("app.qat", { remove: "app.home" }); } catch (_) {}
-        }
-        // Defer 1.37MB TTC registration by 120ms so frame 1 & document open are 100% instantaneous!
-        setTimeout(async function () {
-          try {
-            const b64 = await getCachedTtcBase64();
-            if (!b64) return;
-            if (OB_ENGINE_PREFIX === "wordcraft") {
-              await api.execute("font.add", { name: "OfficeBreak-Popular.ttc", data: b64 });
-            } else if (OB_ENGINE_PREFIX === "deckcraft") {
-              await api.execute("font.add", { data: b64 });
-            }
-            triggerEframeRepaint();
-          } catch (_) {
-            window.__obPopularFontsRegistered = false;
-          }
-        }, 120);
+  if (window.__obPopularFontsRegistered) return;
+  const api = window.__obEngineApi || window.wordcraft || window.gridcraft || window.deckcraft;
+  if (!api || typeof api.execute !== "function") return;
+  window.__obPopularFontsRegistered = true;
+  try { api.execute("app.qat", { remove: "app.home" }); } catch (_) {}
+  try {
+    if (window.OfficeBreakFonts && typeof window.OfficeBreakFonts.registerEngineFonts === "function") {
+      await window.OfficeBreakFonts.registerEngineFonts(api);
+    }
+  } catch (e) {
+    window.__obPopularFontsRegistered = false;
+  }
+}, 120);
       }
 
       function uint8ToStdBase64(bytes) {

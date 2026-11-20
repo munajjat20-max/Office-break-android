@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Office Break — Unified Office Suite</title>
   <link rel="icon" href="./wordcraft-fa59e09a3f921e03.ico"/>
-  <script src="./android-bridge.js?v=2.6.6"></script>
+  <script src="./android-bridge.js?v=2.6.7"></script>
+  <script src="./ob-fonts.js?v=2.6.7"></script>
   <script src="./office-break-shared.js?v=2.6.6"></script>
   <script src="./molten-motion.js?v=2.6.6" defer></script>
   <style>
@@ -2103,7 +2104,7 @@
       }
     }
 
-    /* === MOLTEN SILICA UI (Clean App Build v2.6.6: T1b 8px Frost + T1a Clear Glass + T0 Solid Fallback, 9px Radius) === */
+    /* === MOLTEN SILICA UI (Clean App Build v2.6.7: T1b 8px Frost + T1a Clear Glass + T0 Solid Fallback, 9px Radius) === */
     #ob-hub-view,
     .ob-main-workspace {
       background:
@@ -2413,7 +2414,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
             </span>
           </button>
-          <span class="ob-brand-title">Office Break <span style="font-size:10px;font-weight:700;color:#93c5fd;background:rgba(37,99,235,0.22);border:1px solid rgba(59,130,246,0.45);padding:1px 6px;border-radius:999px;margin-left:3px;vertical-align:middle;">v2.6.6</span></span>
+          <span class="ob-brand-title">Office Break <span style="font-size:10px;font-weight:700;color:#93c5fd;background:rgba(37,99,235,0.22);border:1px solid rgba(59,130,246,0.45);padding:1px 6px;border-radius:999px;margin-left:3px;vertical-align:middle;">v2.6.7</span></span>
         </div>
         <button type="button" class="ob-nav-icon-btn" id="ob-btn-settings" title="Settings &amp; Theme">
           <span class="ob-icon" style="width:18px;height:18px;">
@@ -2797,11 +2798,11 @@
         <!-- Suite Modules Info -->
         <div class="ob-settings-row">
           <div class="ob-settings-info">
-            <div class="ob-settings-label">Active Office Suite Modules — Office Break v2.6.6 Molten</div>
+            <div class="ob-settings-label">Active Office Suite Modules — Office Break v2.6.7 Molten</div>
             <div class="ob-settings-desc">
-              • <strong>Doc Break v2.6.6 Molten</strong>: Word Document Processor (WordCraft 0.18.1)<br>
-              • <strong>Eclipse Break v2.6.6 Molten</strong>: Excel Spreadsheet Processor (GridCraft 0.19.1)<br>
-              • <strong>Slide Break v2.6.6 Molten</strong>: PowerPoint Presentation Studio (DeckCraft 0.18.1)
+              • <strong>Doc Break v2.6.7 Molten</strong>: Word Document Processor (WordCraft 0.18.1)<br>
+              • <strong>Eclipse Break v2.6.7 Molten</strong>: Excel Spreadsheet Processor (GridCraft 0.19.1)<br>
+              • <strong>Slide Break v2.6.7 Molten</strong>: PowerPoint Presentation Studio (DeckCraft 0.18.1)
             </div>
           </div>
         </div>
@@ -2840,7 +2841,7 @@
         </button>
       </div>
       <div class="ob-modal-body">
-        <p><strong>Office Break (v2.6.6 Molten)</strong> unifies three open-source WebAssembly/Rust ArtCraft applications:</p>
+        <p><strong>Office Break (v2.6.7 Molten)</strong> unifies three open-source WebAssembly/Rust ArtCraft applications:</p>
         <ul>
           <li><strong>Doc Break</strong> — Word processing engine based on WordCraft v0.18.1 (MIT / Apache-2.0).</li>
           <li><strong>Eclipse Break</strong> — Spreadsheet &amp; calculation engine based on GridCraft v0.19.1 (MIT / Apache-2.0).</li>
@@ -3948,6 +3949,13 @@ Copyright (c) 2026 Zenithal, ArtCraft Team, WordCraft, GridCraft, and DeckCraft 
           });
         }
       }
+
+      // v2.6.7 (T2): Unified Home routing from any embedded engine iframe
+      window.addEventListener("message", function (ev) {
+        if (ev && ev.data && (ev.data.type === "ob-go-home" || ev.data.type === "ob:go-home")) {
+          if (typeof returnToHub === "function") returnToHub();
+        }
+      });
 
       async function returnToHub() {
         if (isIsolatedPrintMode) {
@@ -5386,10 +5394,76 @@ Copyright (c) 2026 Zenithal, ArtCraft Team, WordCraft, GridCraft, and DeckCraft 
       window.__obSyncBackIntercept = syncAndroidBackInterceptState;
 
       // N5 & B2: Chunked file-open handler + persisted SAF recent URI tracking
+      // v2.6.7 (T1): Resilient Android file byte reader — prevents TypeError when OfficeBreakAndroid is unavailable
+      async function obReadAndroidFileBytes(info) {
+        if (!info || typeof info !== "object") {
+          throw new Error("Missing file metadata");
+        }
+        const bridge = (window.OfficeBreakAndroid && typeof window.OfficeBreakAndroid.readFile === "function")
+          ? window.OfficeBreakAndroid
+          : (window.parent && window.parent !== window && window.parent.OfficeBreakAndroid && typeof window.parent.OfficeBreakAndroid.readFile === "function")
+            ? window.parent.OfficeBreakAndroid
+            : null;
+        if (bridge) {
+          return await bridge.readFile(info);
+        }
+        if (info.bytes instanceof Uint8Array) {
+          return info.bytes;
+        }
+        if (typeof info.base64 === "string" || typeof info.data === "string") {
+          const decode = (Shared && (Shared.base64ToUint8 || Shared.base64ToBytes)) || function (b64) {
+            const bin = atob(String(b64).replace(/-/g, "+").replace(/_/g, "/"));
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i) & 0xff;
+            return arr;
+          };
+          return decode(info.base64 || info.data);
+        }
+        const native = (window.ObNative && typeof window.ObNative.readChunk === "function")
+          ? window.ObNative
+          : (window.parent && window.parent !== window && window.parent.ObNative && typeof window.parent.ObNative.readChunk === "function")
+            ? window.parent.ObNative
+            : null;
+        if (native && info.token) {
+          const CHUNK = 512 * 1024;
+          const MAX_BYTES = 512 * 1024 * 1024;
+          const decode = (Shared && (Shared.base64ToUint8 || Shared.base64ToBytes)) || function (b64) {
+            const bin = atob(String(b64).replace(/-/g, "+").replace(/_/g, "/"));
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i) & 0xff;
+            return arr;
+          };
+          const parts = [];
+          let total = 0;
+          try {
+            while (true) {
+              const b64Part = native.readChunk(info.token, total, CHUNK);
+              if (!b64Part) break;
+              const partBytes = decode(b64Part);
+              if (!partBytes || partBytes.byteLength === 0) break;
+              total += partBytes.byteLength;
+              if (total > MAX_BYTES) throw new Error("File exceeds 512 MB limit");
+              parts.push(partBytes);
+            }
+            const combined = new Uint8Array(total);
+            let pos = 0;
+            for (let i = 0; i < parts.length; i++) {
+              combined.set(parts[i], pos);
+              pos += parts[i].byteLength;
+            }
+            return combined;
+          } finally {
+            try { if (typeof native.closeReadSession === "function") native.closeReadSession(info.token); } catch (_) {}
+          }
+        }
+        throw new Error("Android file bridge is not ready yet. Please try opening the file again.");
+      }
+      window.__obReadAndroidFileBytes = obReadAndroidFileBytes;
+
       window.onAndroidFileOpenedV2 = async function (metaObj) {
         try {
           const info = typeof metaObj === "string" ? JSON.parse(metaObj) : (metaObj || {});
-          const name = info.name || "Document.docx";
+          const name = info.name || "Imported.docx";
           if (info.uri && window.OfficeBreakAndroid && typeof window.OfficeBreakAndroid.recordRecentFile === "function") {
             window.OfficeBreakAndroid.recordRecentFile({
               docId: info.token || "",
@@ -5405,7 +5479,7 @@ Copyright (c) 2026 Zenithal, ArtCraft Team, WordCraft, GridCraft, and DeckCraft 
             showToast("File exceeds 512 MB limit");
             return;
           }
-          const bytes = await window.OfficeBreakAndroid.readFile(info);
+          const bytes = await obReadAndroidFileBytes(info);
           const lower = name.toLowerCase();
           const isImg = lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
                         lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp") ||
@@ -5416,7 +5490,7 @@ Copyright (c) 2026 Zenithal, ArtCraft Team, WordCraft, GridCraft, and DeckCraft 
             await injectPickedImage(name, bytes, info.mime || "");
             return;
           }
-          await importFileBytes(name, bytes);
+          await importFileBytes(name, bytes, info.mime || "");
         } catch (e) {
           showToast("Error opening file: " + (e && e.message ? e.message : e));
         }
@@ -6310,7 +6384,7 @@ Copyright (c) 2026 Zenithal, ArtCraft Team, WordCraft, GridCraft, and DeckCraft 
 <div id="ob-shortcuts-overlay" onclick="if(event.target===this)this.style.display='none'">
   <div class="ob-shortcuts-card">
     <div style="display:flex;justify-content:space-between;align-items:center;">
-      <strong style="font-size:14px;">Office Break v2.6.6 Molten — PC Workstation Shortcuts &amp; Touch Gestures</strong>
+      <strong style="font-size:14px;">Office Break v2.6.7 Molten — PC Workstation Shortcuts &amp; Touch Gestures</strong>
       <button class="ob-ws-chip" onclick="document.getElementById('ob-shortcuts-overlay').style.display='none'">Close</button>
     </div>
     <div class="ob-sc-grid">
