@@ -1,5 +1,6 @@
 package com.storytold.officebreak.nativeui.rust
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class NativeEngineInfo(
@@ -9,6 +10,12 @@ data class NativeEngineInfo(
     val backend: String,
     val arch: String,
     val error: String? = null
+)
+
+data class NativeCommandItem(
+    val id: String,
+    val label: String,
+    val params: String = ""
 )
 
 data class WordSnapshot(
@@ -74,6 +81,15 @@ object NativeRustBridge {
     private external fun nativeGetEngineInfo(): String
 
     @JvmStatic
+    private external fun nativeWcListCommands(): String
+
+    @JvmStatic
+    private external fun nativeGcListCommands(): String
+
+    @JvmStatic
+    private external fun nativeDcListCommands(): String
+
+    @JvmStatic
     private external fun nativeWcOpen(name: String, bytes: ByteArray): String
 
     @JvmStatic
@@ -123,6 +139,38 @@ object NativeRustBridge {
             )
         } catch (e: Exception) {
             NativeEngineInfo(false, "error", "2.6.6", "error", "unknown", e.message)
+        }
+    }
+
+    fun wcListCommands(): List<NativeCommandItem> =
+        if (!loaded) emptyList() else parseCommandList(nativeWcListCommands())
+
+    fun gcListCommands(): List<NativeCommandItem> =
+        if (!loaded) emptyList() else parseCommandList(nativeGcListCommands())
+
+    fun dcListCommands(): List<NativeCommandItem> =
+        if (!loaded) emptyList() else parseCommandList(nativeDcListCommands())
+
+    private fun parseCommandList(rawJson: String): List<NativeCommandItem> {
+        return try {
+            val arr = JSONArray(rawJson)
+            val out = ArrayList<NativeCommandItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "")
+                if (id.isNotBlank()) {
+                    out.add(
+                        NativeCommandItem(
+                            id = id,
+                            label = obj.optString("label", id),
+                            params = obj.optString("params", "")
+                        )
+                    )
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 

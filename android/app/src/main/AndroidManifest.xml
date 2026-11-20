@@ -23,13 +23,14 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
+        <!-- Phase 5 Native Cutover: Jetpack Compose + Rust Suite is now the default launcher -->
         <activity
-            android:name=".MainActivity"
+            android:name=".nativeui.NativeShellActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustPan">
+            android:windowSoftInputMode="adjustResize">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -39,6 +40,16 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Legacy WebView/WebGL fallback activity (kept accessible from Settings & Editor fallback button) -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection"
+            android:exported="true"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustPan">
 
             <!-- VIEW / EDIT Intent Filter for Documents, Spreadsheets, Presentations & PDFs -->
             <intent-filter>
@@ -48,28 +59,23 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
-                <!-- Doc Break: Word & Text Documents (.docx, .doc, .odt, .rtf, .md, .txt) -->
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="application/msword" />
                 <data android:mimeType="application/vnd.oasis.opendocument.text" />
                 <data android:mimeType="application/rtf" />
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/plain" />
-                <!-- Eclipse Break: Spreadsheets & Tabular Data (.xlsx, .xls, .csv, .tsv, .ods) -->
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
                 <data android:mimeType="application/vnd.ms-excel" />
                 <data android:mimeType="text/csv" />
                 <data android:mimeType="text/tab-separated-values" />
                 <data android:mimeType="application/vnd.oasis.opendocument.spreadsheet" />
-                <!-- Slide Break: Presentations (.pptx, .ppt, .odp) -->
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
                 <data android:mimeType="application/vnd.ms-powerpoint" />
                 <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
-                <!-- PDF Import Support -->
                 <data android:mimeType="application/pdf" />
             </intent-filter>
 
-            <!-- Fallback content:// filter for file managers sending application/octet-stream -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.EDIT" />
@@ -78,7 +84,6 @@
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
 
-            <!-- ACTION_SEND / ACTION_SEND_MULTIPLE Share-to-Office-Break Filter -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -111,12 +116,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-        <!-- Phase 1 (ZEN-NATIVE-FOUNDATION-001): Coexisting Jetpack Compose Shell Activity -->
-        <activity
-            android:name=".nativeui.NativeShellActivity"
-            android:exported="false"
-            android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustResize" />
 
     </application>
 </manifest>

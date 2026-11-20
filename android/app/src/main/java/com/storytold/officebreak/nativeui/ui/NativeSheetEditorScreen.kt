@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Redo
@@ -60,6 +61,8 @@ fun NativeSheetEditorScreen(
     var statusText by remember { mutableStateOf("Loading GridCraft 0.19.1...") }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
+    var showPalette by remember { mutableStateOf(false) }
+    val allCommands = remember { NativeRustBridge.gcListCommands() }
 
     fun localSheetFile(): File {
         val dir = File(context.filesDir, "native_sheets").apply { mkdirs() }
@@ -217,6 +220,15 @@ fun NativeSheetEditorScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            OutlinedButton(
+                onClick = { showPalette = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Icon(Icons.Default.Terminal, contentDescription = "Commands", modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("All", fontSize = 12.sp)
+            }
             OutlinedButton(
                 enabled = snapshot.canUndo,
                 onClick = { runGridCommand("edit.undo", JSONObject(), "Undo") },
@@ -455,6 +467,16 @@ fun NativeSheetEditorScreen(
         }
     }
 }
+
+    if (showPalette) {
+        CommandPaletteDialog(
+            title = "GridCraft Commands",
+            accentColor = MoltenTokens.EclipseGreen,
+            commands = allCommands,
+            onDismiss = { showPalette = false },
+            onRunCommand = { id, params, label -> runGridCommand(id, params, label) }
+        )
+    }
 
 private fun colIndexToLetters(index: Int): String {
     var idx = index

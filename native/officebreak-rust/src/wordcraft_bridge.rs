@@ -57,6 +57,11 @@ fn build_snapshot(session: &mut Session, elapsed_ms: f64) -> WordSnapshot {
     }
 }
 
+pub fn wc_list_commands_json() -> String {
+    let val = wordcraft_engine::cmd::registry().describe();
+    serde_json::to_string(&val).unwrap_or_else(|_| "[]".to_string())
+}
+
 pub fn wc_open(name: &str, bytes: &[u8]) -> WordSnapshot {
     let start = Instant::now();
     let doc = if bytes.is_empty() {

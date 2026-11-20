@@ -31,6 +31,25 @@ pub struct GridSnapshot {
     pub error: Option<String>,
 }
 
+#[derive(Serialize)]
+struct CmdItem {
+    id: &'static str,
+    label: &'static str,
+    params: &'static str,
+}
+
+pub fn gc_list_commands_json() -> String {
+    let list: Vec<CmdItem> = gridcraft_engine::command_specs()
+        .iter()
+        .map(|s| CmdItem {
+            id: s.id,
+            label: s.label,
+            params: s.params,
+        })
+        .collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
+}
+
 fn error_snapshot(err: String, elapsed_ms: f64) -> GridSnapshot {
     GridSnapshot {
         ok: false,

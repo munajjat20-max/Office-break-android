@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -71,6 +72,8 @@ fun NativeSlideEditorScreen(
     var statusText by remember { mutableStateOf("Loading DeckCraft 0.18.1...") }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
+    var showPalette by remember { mutableStateOf(false) }
+    val allCommands = remember { NativeRustBridge.dcListCommands() }
 
     fun localDeckFile(): File {
         val dir = File(context.filesDir, "native_decks").apply { mkdirs() }
@@ -307,6 +310,15 @@ fun NativeSlideEditorScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
+                onClick = { showPalette = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Icon(Icons.Default.Terminal, contentDescription = "Commands", modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("All", fontSize = 12.sp)
+            }
+            OutlinedButton(
                 onClick = { runDeckCommand("edit.undo", JSONObject(), "Undo") },
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(6.dp)
@@ -467,5 +479,15 @@ fun NativeSlideEditorScreen(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+
+    if (showPalette) {
+        CommandPaletteDialog(
+            title = "DeckCraft Commands",
+            accentColor = MoltenTokens.SlideOrange,
+            commands = allCommands,
+            onDismiss = { showPalette = false },
+            onRunCommand = { id, params, label -> runDeckCommand(id, params, label) }
+        )
     }
 }

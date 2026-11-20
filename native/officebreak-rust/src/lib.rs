@@ -2,13 +2,13 @@ mod deckcraft_bridge;
 mod gridcraft_bridge;
 mod wordcraft_bridge;
 
-use deckcraft_bridge::{dc_execute, dc_open, dc_render_slide_png, dc_save};
-use gridcraft_bridge::{gc_execute, gc_open, gc_save};
+use deckcraft_bridge::{dc_execute, dc_list_commands_json, dc_open, dc_render_slide_png, dc_save};
+use gridcraft_bridge::{gc_execute, gc_list_commands_json, gc_open, gc_save};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jfloat, jint, jstring};
 use jni::JNIEnv;
 use serde::Serialize;
-use wordcraft_bridge::{wc_execute, wc_open, wc_render_page_png, wc_save};
+use wordcraft_bridge::{wc_execute, wc_list_commands_json, wc_open, wc_render_page_png, wc_save};
 
 #[derive(Serialize)]
 struct EngineInfo {
@@ -38,6 +38,39 @@ pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBr
         arch: std::env::consts::ARCH,
     };
     let json = serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_string());
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeWcListCommands<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let json = wc_list_commands_json();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeGcListCommands<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let json = gc_list_commands_json();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeDcListCommands<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let json = dc_list_commands_json();
     to_jstring(&mut env, &json)
 }
 

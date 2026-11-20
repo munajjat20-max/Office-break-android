@@ -16,6 +16,25 @@ pub struct DeckSnapshot {
     pub error: Option<String>,
 }
 
+#[derive(Serialize)]
+struct CmdItem {
+    id: &'static str,
+    label: &'static str,
+    params: &'static str,
+}
+
+pub fn dc_list_commands_json() -> String {
+    let list: Vec<CmdItem> = deckcraft_engine::command_specs()
+        .iter()
+        .map(|s| CmdItem {
+            id: s.id,
+            label: s.label,
+            params: s.params,
+        })
+        .collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
+}
+
 fn error_snapshot(err: String, elapsed_ms: f64) -> DeckSnapshot {
     DeckSnapshot {
         ok: false,
@@ -46,7 +65,7 @@ fn build_snapshot(session: &Session, elapsed_ms: f64) -> DeckSnapshot {
 
 pub fn dc_open(name: &str, bytes: &[u8]) -> DeckSnapshot {
     let start = Instant::now();
-    let mut session = if bytes.is_empty() {
+    let session = if bytes.is_empty() {
         Session::with_new()
     } else {
         match deckcraft_pptx::import(bytes) {

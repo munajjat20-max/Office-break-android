@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -67,6 +68,8 @@ fun NativeDocEditorScreen(
     var statusText by remember { mutableStateOf("Loading WordCraft 0.18.1...") }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
+    var showPalette by remember { mutableStateOf(false) }
+    val allCommands = remember { NativeRustBridge.wcListCommands() }
 
     fun localDocFile(): File {
         val dir = File(context.filesDir, "native_docs").apply { mkdirs() }
@@ -246,6 +249,15 @@ fun NativeDocEditorScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            OutlinedButton(
+                onClick = { showPalette = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Icon(Icons.Default.Terminal, contentDescription = "Commands", modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("All", fontSize = 12.sp)
+            }
             OutlinedButton(
                 enabled = snapshot.canUndo,
                 onClick = { runWordCommand("edit.undo", JSONObject(), "Undo") },
@@ -442,5 +454,15 @@ fun NativeDocEditorScreen(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+
+    if (showPalette) {
+        CommandPaletteDialog(
+            title = "WordCraft Commands",
+            accentColor = MoltenTokens.PrimaryBlue,
+            commands = allCommands,
+            onDismiss = { showPalette = false },
+            onRunCommand = { id, params, label -> runWordCommand(id, params, label) }
+        )
     }
 }
