@@ -208,8 +208,9 @@ pub fn clipboard_get() -> String {
             if let Ok(obj) = val.l() {
                 if !obj.is_null() {
                     let jstr = JString::from(obj);
-                    if let Ok(s) = env.get_string(&jstr) {
-                        return s.into();
+                    let out = env.get_string(&jstr).ok().map(String::from);
+                    if let Some(s) = out {
+                        return s;
                     }
                 }
             }

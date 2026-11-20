@@ -301,7 +301,7 @@ struct OpenTab {
 
 #[derive(Default)]
 struct TouchGestureState {
-    touches: HashMap<TouchId, Pos2>,
+    touches: HashMap<u64, Pos2>,
     single_start: Option<Pos2>,
     single_last: Option<Pos2>,
     single_start_time: Option<Instant>,
@@ -322,7 +322,7 @@ impl TouchGestureState {
             if let Event::Touch { id, phase, pos, .. } = ev {
                 match phase {
                     TouchPhase::Start => {
-                        self.touches.insert(*id, *pos);
+                        self.touches.insert(id.0, *pos);
                         if self.touches.len() == 1 {
                             self.single_start = Some(*pos);
                             self.single_last = Some(*pos);
@@ -340,7 +340,7 @@ impl TouchGestureState {
                         }
                     }
                     TouchPhase::Move => {
-                        self.touches.insert(*id, *pos);
+                        self.touches.insert(id.0, *pos);
                         if self.touches.len() == 2 {
                             let pts: Vec<Pos2> = self.touches.values().copied().collect();
                             let dist = pts[0].distance(pts[1]).max(1.0);
@@ -376,7 +376,7 @@ impl TouchGestureState {
                         }
                     }
                     TouchPhase::End | TouchPhase::Cancel => {
-                        self.touches.remove(id);
+                        self.touches.remove(&id.0);
                         if self.touches.is_empty() {
                             // 2-finger quick tap -> Context Mini-Toolbar
                             if let (Some(t0), Some(mid)) = (self.two_finger_start_time.take(), self.two_finger_mid.take()) {
@@ -881,7 +881,7 @@ impl OfficeBreakPcSuite {
         let mut dismiss = false;
         let active_kind = self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| t.kind);
 
-        Area::new(Id::new("ob_context_mini_bar"))
+        Area::new(Id::unique("ob_context_mini_bar"))
             .fixed_pos(anchor)
             .order(Order::Foreground)
             .show(ctx, |ui| {
