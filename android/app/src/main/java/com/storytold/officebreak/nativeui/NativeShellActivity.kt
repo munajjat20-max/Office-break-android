@@ -12,9 +12,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.storytold.officebreak.nativeui.model.AppModule
+import com.storytold.officebreak.nativeui.model.AppThemeMode
+import com.storytold.officebreak.nativeui.model.DocumentRecord
 import com.storytold.officebreak.nativeui.theme.OfficeBreakMoltenTheme
 import com.storytold.officebreak.nativeui.ui.HomeScreen
 import com.storytold.officebreak.nativeui.ui.LegacyEditorScreen
+import com.storytold.officebreak.nativeui.ui.NativeDocEditorScreen
 import com.storytold.officebreak.nativeui.ui.SettingsScreen
 import com.storytold.officebreak.nativeui.viewmodel.HomeViewModel
 
@@ -46,11 +49,19 @@ class NativeShellActivity : ComponentActivity() {
                             onCycleSort = homeVm::cycleSort,
                             onImportClick = { openDocLauncher.launch(arrayOf("*/*")) },
                             onCreateDocument = { mod, title ->
-                                homeVm.createNew(mod, title)
-                                navController.navigate("editor/${mod.name}")
+                                val created = homeVm.createNew(mod, title)
+                                if (mod == AppModule.DOC_BREAK) {
+                                    navController.navigate("native_doc/${created.id}")
+                                } else {
+                                    navController.navigate("editor/${mod.name}")
+                                }
                             },
                             onOpenDocument = { doc ->
-                                navController.navigate("editor/${doc.module.name}")
+                                if (doc.module == AppModule.DOC_BREAK) {
+                                    navController.navigate("native_doc/${doc.id}")
+                                } else {
+                                    navController.navigate("editor/${doc.module.name}")
+                                }
                             },
                             onTogglePin = homeVm::togglePinned,
                             onRequestDelete = homeVm::requestDelete,
@@ -66,6 +77,19 @@ class NativeShellActivity : ComponentActivity() {
                             onAutoSaveChange = homeVm::setAutoSave,
                             onReduceGlassChange = homeVm::setReduceGlassEffects,
                             onAppThemeChange = homeVm::setAppTheme
+                        )
+                    }
+                    composable("native_doc/{docId}") { backStackEntry ->
+                        val docId = backStackEntry.arguments?.getString("docId") ?: ""
+                        val doc = uiState.documents.firstOrNull { it.id == docId }
+                            ?: DocumentRecord(id = docId.ifBlank { "temp" }, name = "Document.docx", module = AppModule.DOC_BREAK)
+                        NativeDocEditorScreen(
+                            document = doc,
+                            darkTheme = uiState.settings.docTheme == AppThemeMode.DARK,
+                            onBack = { navController.popBackStack() },
+                            onOpenWebViewFallback = {
+                                navController.navigate("editor/${AppModule.DOC_BREAK.name}")
+                            }
                         )
                     }
                     composable("editor/{module}") { backStackEntry ->
