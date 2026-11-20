@@ -19,12 +19,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout Upstream GridCraft v0.19.1 Engine
+      - name: Checkout Upstream GridCraft v0.19.1 & WordCraft v0.18.1 Engines
         working-directory: .
         run: |
           mkdir -p native/upstream
-          rm -rf native/upstream/gridcraft
+          rm -rf native/upstream/gridcraft native/upstream/wordcraft
           git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
+          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
 
       - name: Set up Rust Toolchain (Android Targets)
         uses: dtolnay/rust-toolchain@stable
@@ -109,12 +110,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout Upstream GridCraft v0.19.1 Engine
+      - name: Checkout Upstream GridCraft v0.19.1 & WordCraft v0.18.1 Engines
         working-directory: .
         run: |
           mkdir -p native/upstream
-          rm -rf native/upstream/gridcraft
+          rm -rf native/upstream/gridcraft native/upstream/wordcraft
           git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
+          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
 
       - name: Set up Rust Toolchain (Android Targets)
         uses: dtolnay/rust-toolchain@stable

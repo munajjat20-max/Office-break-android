@@ -3,7 +3,7 @@ name = "officebreak_native"
 version = "2.6.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Phase 4B Native Rust Engine Bridge (Upstream GridCraft v0.19.1 + OOXML DOCX/PPTX) for Office Break Android"
+description = "Phase 4B-2 Native Rust Engine Bridge (Upstream GridCraft v0.19.1 + WordCraft v0.18.1 + OOXML PPTX) for Office Break Android"
 
 [lib]
 name = "officebreak_native"
@@ -18,6 +18,9 @@ quick-xml = "0.37"
 gridcraft-engine = { path = "../upstream/gridcraft/crates/engine" }
 gridcraft-core = { path = "../upstream/gridcraft/crates/core" }
 gridcraft-model = { path = "../upstream/gridcraft/crates/model" }
+wordcraft-engine = { path = "../upstream/wordcraft/crates/engine" }
+wordcraft-doc = { path = "../upstream/wordcraft/crates/doc" }
+wordcraft-render = { path = "../upstream/wordcraft/crates/render" }
 
 [profile.release]
 opt-level = "z"

@@ -1,16 +1,18 @@
 mod docx;
 mod gridcraft_bridge;
 mod pptx;
+mod wordcraft_bridge;
 mod xlsx;
 
 use docx::{compute_stats, parse_docx_bytes, write_docx_bytes, DocStats, NativeDocModel};
 use gridcraft_bridge::{gc_execute, gc_open, gc_save};
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jbyteArray, jstring};
+use jni::sys::{jboolean, jbyteArray, jfloat, jint, jstring};
 use jni::JNIEnv;
 use pptx::{parse_pptx_bytes, write_pptx_bytes, NativeDeckModel};
 use serde::Serialize;
 use std::time::Instant;
+use wordcraft_bridge::{wc_execute, wc_open, wc_render_page_png, wc_save};
 use xlsx::{compute_sheet_stats, parse_xlsx_bytes, write_xlsx_bytes, NativeSheetModel, SheetStats};
 
 #[derive(Serialize)]
@@ -64,11 +66,84 @@ pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBr
     let info = EngineInfo {
         engine: "officebreak_native",
         version: "2.6.6",
-        backend: "gridcraft-0.19.1+ooxml",
+        backend: "wordcraft-0.18.1+gridcraft-0.19.1",
         arch: std::env::consts::ARCH,
     };
     let json = serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_string());
     to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeWcOpen<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    name: JString<'local>,
+    input: JByteArray<'local>,
+) -> jstring {
+    let file_name: String = env
+        .get_string(&name)
+        .map(|s| s.into())
+        .unwrap_or_else(|_| "Document.docx".to_string());
+    let bytes = env.convert_byte_array(&input).unwrap_or_default();
+    let snap = wc_open(&file_name, &bytes);
+    let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{\"ok\":false}".to_string());
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeWcExecute<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    cmd: JString<'local>,
+    params_json: JString<'local>,
+) -> jstring {
+    let cmd_str: String = env.get_string(&cmd).map(|s| s.into()).unwrap_or_default();
+    let params_str: String = env
+        .get_string(&params_json)
+        .map(|s| s.into())
+        .unwrap_or_else(|_| "{}".to_string());
+    let snap = wc_execute(&cmd_str, &params_str);
+    let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{\"ok\":false}".to_string());
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeWcRenderPagePng<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    page_index: jint,
+    scale: jfloat,
+    dark_mode: jboolean,
+) -> jbyteArray {
+    let idx = if page_index < 0 { 0 } else { page_index as usize };
+    let bytes = wc_render_page_png(idx, scale, dark_mode != 0).unwrap_or_default();
+    env.byte_array_from_slice(&bytes)
+        .map(|a| a.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeWcSave<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    name: JString<'local>,
+) -> jbyteArray {
+    let file_name: String = env
+        .get_string(&name)
+        .map(|s| s.into())
+        .unwrap_or_else(|_| "Document.docx".to_string());
+    let bytes = wc_save(&file_name).unwrap_or_default();
+    env.byte_array_from_slice(&bytes)
+        .map(|a| a.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]

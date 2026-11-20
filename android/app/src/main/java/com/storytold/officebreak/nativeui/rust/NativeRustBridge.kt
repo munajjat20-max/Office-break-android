@@ -12,30 +12,16 @@ data class NativeEngineInfo(
     val error: String? = null
 )
 
-data class NativeParagraph(
-    val id: String,
-    val style: String = "Body",
-    val text: String = "",
-    val bold: Boolean = false,
-    val italic: Boolean = false
-)
-
-data class NativeDocModel(
-    val title: String,
-    val paragraphs: List<NativeParagraph>
-)
-
-data class NativeDocStats(
-    val paragraphs: Int = 0,
-    val words: Int = 0,
-    val chars: Int = 0
-)
-
-data class NativeParseResult(
+data class WordSnapshot(
     val ok: Boolean,
+    val engine: String,
     val parseMs: Double,
-    val doc: NativeDocModel,
-    val stats: NativeDocStats,
+    val pageCount: Int,
+    val wordCount: Int,
+    val charCount: Int,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+    val plainText: String,
     val error: String? = null
 )
 
@@ -99,6 +85,18 @@ object NativeRustBridge {
     private external fun nativeGetEngineInfo(): String
 
     @JvmStatic
+    private external fun nativeWcOpen(name: String, bytes: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeWcExecute(cmd: String, paramsJson: String): String
+
+    @JvmStatic
+    private external fun nativeWcRenderPagePng(pageIndex: Int, scale: Float, darkMode: Boolean): ByteArray
+
+    @JvmStatic
+    private external fun nativeWcSave(name: String): ByteArray
+
+    @JvmStatic
     private external fun nativeGcOpen(name: String, bytes: ByteArray): String
 
     @JvmStatic
@@ -106,15 +104,6 @@ object NativeRustBridge {
 
     @JvmStatic
     private external fun nativeGcSave(name: String): ByteArray
-
-    @JvmStatic
-    private external fun nativeParseDocx(bytes: ByteArray): String
-
-    @JvmStatic
-    private external fun nativeBuildDocx(docJson: String): ByteArray
-
-    @JvmStatic
-    private external fun nativeComputeStats(docJson: String): String
 
     @JvmStatic
     private external fun nativeParsePptx(bytes: ByteArray): String
@@ -134,11 +123,63 @@ object NativeRustBridge {
                 loaded = true,
                 engine = obj.optString("engine", "officebreak_native"),
                 version = obj.optString("version", "2.6.6"),
-                backend = obj.optString("backend", "gridcraft-0.19.1+ooxml"),
+                backend = obj.optString("backend", "wordcraft-0.18.1+gridcraft-0.19.1"),
                 arch = obj.optString("arch", "unknown")
             )
         } catch (e: Exception) {
             NativeEngineInfo(false, "error", "2.6.6", "error", "unknown", e.message)
+        }
+    }
+
+    fun wcOpen(name: String, bytes: ByteArray): WordSnapshot {
+        if (!loaded) {
+            return WordSnapshot(false, "unavailable", 0.0, 1, 0, 0, false, false, "", "Rust library not loaded")
+        }
+        return parseWordSnapshot(nativeWcOpen(name, bytes))
+    }
+
+    fun wcExecute(cmd: String, params: JSONObject = JSONObject()): WordSnapshot {
+        if (!loaded) {
+            return WordSnapshot(false, "unavailable", 0.0, 1, 0, 0, false, false, "", "Rust library not loaded")
+        }
+        return parseWordSnapshot(nativeWcExecute(cmd, params.toString()))
+    }
+
+    fun wcRenderPagePng(pageIndex: Int, scale: Float = 1.5f, darkMode: Boolean = false): ByteArray {
+        if (!loaded) return ByteArray(0)
+        return try {
+            nativeWcRenderPagePng(pageIndex, scale, darkMode)
+        } catch (_: Exception) {
+            ByteArray(0)
+        }
+    }
+
+    fun wcSave(name: String): ByteArray {
+        if (!loaded) return ByteArray(0)
+        return try {
+            nativeWcSave(name)
+        } catch (_: Exception) {
+            ByteArray(0)
+        }
+    }
+
+    private fun parseWordSnapshot(rawJson: String): WordSnapshot {
+        return try {
+            val root = JSONObject(rawJson)
+            WordSnapshot(
+                ok = root.optBoolean("ok", false),
+                engine = root.optString("engine", "wordcraft-0.18.1"),
+                parseMs = root.optDouble("parse_ms", 0.0),
+                pageCount = root.optInt("page_count", 1).coerceAtLeast(1),
+                wordCount = root.optInt("word_count", 0),
+                charCount = root.optInt("char_count", 0),
+                canUndo = root.optBoolean("can_undo", false),
+                canRedo = root.optBoolean("can_redo", false),
+                plainText = root.optString("plain_text", ""),
+                error = root.optString("error", "").takeIf { it.isNotBlank() }
+            )
+        } catch (e: Exception) {
+            WordSnapshot(false, "wordcraft-0.18.1", 0.0, 1, 0, 0, false, false, "", e.message)
         }
     }
 
@@ -214,78 +255,6 @@ object NativeRustBridge {
         }
     }
 
-    fun parseDocx(bytes: ByteArray, fallbackTitle: String = "Document.docx"): NativeParseResult {
-        if (!loaded) {
-            val fallbackDoc = NativeDocModel(fallbackTitle, listOf(NativeParagraph("p_0", "Body", "")))
-            return NativeParseResult(false, 0.0, fallbackDoc, NativeDocStats(1, 0, 0), "Rust native library not loaded")
-        }
-        return try {
-            val root = JSONObject(nativeParseDocx(bytes))
-            val ok = root.optBoolean("ok", false)
-            val parseMs = root.optDouble("parse_ms", 0.0)
-            val err = root.optString("error", "").takeIf { it.isNotBlank() }
-            val docObj = root.optJSONObject("doc")
-            val paras = mutableListOf<NativeParagraph>()
-            if (docObj != null) {
-                val arr = docObj.optJSONArray("paragraphs")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val p = arr.optJSONObject(i) ?: continue
-                        paras.add(
-                            NativeParagraph(
-                                id = p.optString("id", "p_$i"),
-                                style = p.optString("style", "Body"),
-                                text = p.optString("text", ""),
-                                bold = p.optBoolean("bold", false),
-                                italic = p.optBoolean("italic", false)
-                            )
-                        )
-                    }
-                }
-            }
-            if (paras.isEmpty()) paras.add(NativeParagraph("p_0", "Body", ""))
-            val statsObj = root.optJSONObject("stats")
-            val stats = NativeDocStats(
-                paragraphs = statsObj?.optInt("paragraphs", paras.size) ?: paras.size,
-                words = statsObj?.optInt("words", 0) ?: 0,
-                chars = statsObj?.optInt("chars", 0) ?: 0
-            )
-            NativeParseResult(ok, parseMs, NativeDocModel(fallbackTitle, paras), stats, err)
-        } catch (e: Exception) {
-            val fallbackDoc = NativeDocModel(fallbackTitle, listOf(NativeParagraph("p_0", "Body", "")))
-            NativeParseResult(false, 0.0, fallbackDoc, NativeDocStats(1, 0, 0), e.message)
-        }
-    }
-
-    fun buildDocx(doc: NativeDocModel): ByteArray {
-        if (!loaded) return ByteArray(0)
-        return try {
-            nativeBuildDocx(serializeDoc(doc))
-        } catch (_: Exception) {
-            ByteArray(0)
-        }
-    }
-
-    fun computeStats(doc: NativeDocModel): NativeDocStats {
-        if (!loaded) {
-            val words = doc.paragraphs.sumOf { p ->
-                p.text.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
-            }
-            val chars = doc.paragraphs.sumOf { it.text.length }
-            return NativeDocStats(doc.paragraphs.size, words, chars)
-        }
-        return try {
-            val obj = JSONObject(nativeComputeStats(serializeDoc(doc)))
-            NativeDocStats(
-                paragraphs = obj.optInt("paragraphs", doc.paragraphs.size),
-                words = obj.optInt("words", 0),
-                chars = obj.optInt("chars", 0)
-            )
-        } catch (_: Exception) {
-            NativeDocStats(doc.paragraphs.size, 0, 0)
-        }
-    }
-
     fun parsePptx(bytes: ByteArray, fallbackTitle: String = "Presentation.pptx"): NativePptxParseResult {
         val fallbackSlides = listOf(NativeSlide("s_1", "Slide 1", "• First point\n• Second point"))
         if (!loaded) {
@@ -336,22 +305,5 @@ object NativeRustBridge {
         } catch (_: Exception) {
             ByteArray(0)
         }
-    }
-
-    private fun serializeDoc(doc: NativeDocModel): String {
-        val root = JSONObject()
-        root.put("title", doc.title)
-        val arr = JSONArray()
-        doc.paragraphs.forEach { p ->
-            val po = JSONObject()
-            po.put("id", p.id)
-            po.put("style", p.style)
-            po.put("text", p.text)
-            po.put("bold", p.bold)
-            po.put("italic", p.italic)
-            arr.put(po)
-        }
-        root.put("paragraphs", arr)
-        return root.toString()
     }
 }
