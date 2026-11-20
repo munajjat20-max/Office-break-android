@@ -268,6 +268,22 @@ public class ObNative {
     }
 
     @JavascriptInterface
+    public void openNativeShell() {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Class<?> cls = Class.forName("com.storytold.officebreak.nativeui.NativeShellActivity");
+                    android.content.Intent intent = new android.content.Intent(activity, cls);
+                    activity.startActivity(intent);
+                } catch (Exception e) {
+                    activity.notifyJsError("Native Compose shell unavailable in this build: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
     public void openDocument() {
         activity.runOnUiThread(new Runnable() {
             @Override

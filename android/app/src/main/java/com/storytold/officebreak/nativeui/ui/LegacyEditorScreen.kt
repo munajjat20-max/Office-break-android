@@ -2,8 +2,11 @@ package com.storytold.officebreak.nativeui.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -11,12 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewAssetLoader
 import com.storytold.officebreak.nativeui.model.AppModule
 
-/**
- * Phase 1 Temporary Compatibility Layer: hosts the existing WebView WASM editor
- * inside a native Jetpack Compose screen while editors are migrated in Phases 3–4.
- */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun LegacyEditorScreen(
@@ -39,6 +39,10 @@ fun LegacyEditorScreen(
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
+            val assetLoader = WebViewAssetLoader.Builder()
+                .setDomain("appassets.androidplatform.net")
+                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                .build()
             WebView(ctx).apply {
                 setBackgroundColor(Color.BLACK)
                 settings.javaScriptEnabled = true
@@ -46,6 +50,11 @@ fun LegacyEditorScreen(
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        return assetLoader.shouldInterceptRequest(request.url)
+                    }
+                }
                 webViewRef.value = this
                 loadUrl("https://appassets.androidplatform.net/assets/public/${module.engineAsset}")
             }

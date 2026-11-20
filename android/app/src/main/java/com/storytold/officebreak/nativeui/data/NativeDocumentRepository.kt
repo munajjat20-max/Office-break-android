@@ -1,50 +1,76 @@
 package com.storytold.officebreak.nativeui.data
 
 import android.content.Context
+import android.net.Uri
 import com.storytold.officebreak.RecentFilesManager
 import com.storytold.officebreak.nativeui.model.AppModule
 import com.storytold.officebreak.nativeui.model.DocumentRecord
+import com.storytold.officebreak.nativeui.services.NativeDocumentDatabase
+import com.storytold.officebreak.nativeui.services.NativeFileService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
-/**
- * Native Document Repository bridging existing Java RecentFilesManager (Phase 1).
- * Supports listing, creation, duplicate-safe renaming, tagging, pinning, and deletion.
- */
 class NativeDocumentRepository(context: Context) {
-    private val recentManager = RecentFilesManager(context.applicationContext.filesDir)
+    private val appContext = context.applicationContext
+    private val db = NativeDocumentDatabase(appContext)
+    private val recentManager = RecentFilesManager(appContext.filesDir)
+    private val fileService = NativeFileService(appContext)
+
     private val _documents = MutableStateFlow<List<DocumentRecord>>(emptyList())
     val documents: StateFlow<List<DocumentRecord>> = _documents.asStateFlow()
 
     init {
-        reloadFromNativeRecents()
+        syncFromLegacyRecentsAndLoad()
     }
 
-    fun reloadFromNativeRecents() {
-        val loaded = mutableListOf<DocumentRecord>()
+    fun syncFromLegacyRecentsAndLoad() {
+        val existing = db.getAll().associateBy { it.uri ?: it.id }.toMutableMap()
         try {
-            val entries: List<RecentFilesManager.RecentEntry> = recentManager.getEntries()
-            for (entry in entries) {
-                val name = entry.displayName?.ifBlank { "Document.docx" } ?: "Document.docx"
-                val id = entry.docId?.ifBlank { UUID.randomUUID().toString() } ?: UUID.randomUUID().toString()
+            val legacyEntries: List<RecentFilesManager.RecentEntry> = recentManager.getEntries()
+            for (entry in legacyEntries) {
                 val uri = entry.uriString?.takeIf { it.isNotBlank() }
-                loaded.add(
-                    DocumentRecord(
-                        id = id,
+                val key = uri ?: entry.docId
+                if (key != null && !existing.containsKey(key)) {
+                    val name = entry.displayName?.ifBlank { "Document.docx" } ?: "Document.docx"
+                    val record = DocumentRecord(
+                        id = entry.docId?.ifBlank { UUID.randomUUID().toString() } ?: UUID.randomUUID().toString(),
                         name = name,
-                        module = inferModule(name),
+                        module = NativeFileService.inferModule(name, entry.mime ?: ""),
                         uri = uri,
                         sizeBytes = entry.size,
                         updatedAtMs = entry.lastOpenedMs
                     )
-                )
+                    db.upsert(record)
+                    existing[key] = record
+                }
             }
-        } catch (_: Exception) {
-            // Keep empty list safely on first launch
-        }
-        _documents.value = loaded
+        } catch (_: Exception) {}
+        _documents.value = db.getAll()
+    }
+
+    fun importFromSafUri(uri: Uri): DocumentRecord {
+        fileService.takePersistablePermissions(uri)
+        val meta = fileService.resolveMetadata(uri)
+        val uriStr = uri.toString()
+        val existing = _documents.value.firstOrNull { it.uri == uriStr }
+        val record = (existing ?: DocumentRecord(
+            id = UUID.randomUUID().toString(),
+            name = ensureUniqueName(meta.displayName),
+            module = meta.module,
+            uri = uriStr
+        )).copy(
+            name = existing?.name ?: ensureUniqueName(meta.displayName),
+            sizeBytes = meta.sizeBytes,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        db.upsert(record)
+        try {
+            recentManager.recordRecent(record.id, uriStr, record.name, meta.mimeType, record.sizeBytes, true)
+        } catch (_: Exception) {}
+        _documents.value = db.getAll()
+        return record
     }
 
     fun createDocument(baseName: String, module: AppModule): DocumentRecord {
@@ -58,7 +84,8 @@ class NativeDocumentRepository(context: Context) {
             module = module,
             updatedAtMs = System.currentTimeMillis()
         )
-        _documents.value = listOf(record) + _documents.value
+        db.upsert(record)
+        _documents.value = db.getAll()
         return record
     }
 
@@ -71,20 +98,21 @@ class NativeDocumentRepository(context: Context) {
             return Result.failure(IllegalStateException("A file named \"$trimmed\" already exists"))
         }
         val updated = existing.copy(name = trimmed, updatedAtMs = System.currentTimeMillis())
-        _documents.value = _documents.value.map { if (it.id == id) updated else it }
+        db.upsert(updated)
+        _documents.value = db.getAll()
         return Result.success(updated)
     }
 
     fun togglePinned(id: String) {
-        _documents.value = _documents.value.map {
-            if (it.id == id) it.copy(pinned = !it.pinned) else it
-        }
+        val target = _documents.value.firstOrNull { it.id == id } ?: return
+        db.upsert(target.copy(pinned = !target.pinned))
+        _documents.value = db.getAll()
     }
 
     fun setTag(id: String, tag: String) {
-        _documents.value = _documents.value.map {
-            if (it.id == id) it.copy(tag = tag) else it
-        }
+        val target = _documents.value.firstOrNull { it.id == id } ?: return
+        db.upsert(target.copy(tag = tag))
+        _documents.value = db.getAll()
     }
 
     fun deleteDocument(id: String) {
@@ -92,8 +120,12 @@ class NativeDocumentRepository(context: Context) {
         if (target?.uri != null) {
             try { recentManager.removeByUri(target.uri) } catch (_: Exception) {}
         }
-        _documents.value = _documents.value.filterNot { it.id == id }
+        db.deleteById(id)
+        _documents.value = db.getAll()
     }
+
+    fun isDocumentAvailable(doc: DocumentRecord): Boolean =
+        doc.uri == null || fileService.isUriAccessible(doc.uri)
 
     private fun ensureUniqueName(candidate: String): String {
         val existing = _documents.value.map { it.name.lowercase() }.toSet()
@@ -104,17 +136,5 @@ class NativeDocumentRepository(context: Context) {
         var n = 2
         while (existing.contains("$stem $n$ext".lowercase())) n++
         return "$stem $n$ext"
-    }
-
-    companion object {
-        fun inferModule(fileName: String): AppModule {
-            val lower = fileName.lowercase()
-            return when {
-                lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".csv") ||
-                    lower.endsWith(".tsv") || lower.endsWith(".ods") -> AppModule.ECLIPSE_BREAK
-                lower.endsWith(".pptx") || lower.endsWith(".ppt") || lower.endsWith(".odp") -> AppModule.SLIDE_BREAK
-                else -> AppModule.DOC_BREAK
-            }
-        }
     }
 }

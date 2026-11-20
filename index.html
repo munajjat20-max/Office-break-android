@@ -2785,6 +2785,15 @@
                       </div>
         </div>
 
+        <!-- Phase 2 Native Compose Hub Launcher -->
+        <div class="ob-settings-row">
+          <div class="ob-settings-info">
+            <div class="ob-settings-label">Native Compose Hub (Phase 2)</div>
+            <div class="ob-settings-desc">Test the native Kotlin/Jetpack Compose Home Hub, SQLite Document Manager &amp; SAF Import.</div>
+          </div>
+          <button type="button" class="ob-btn-secondary" id="ob-btn-open-native-shell" style="padding:6px 12px;font-size:12px;">Launch</button>
+        </div>
+
         <!-- Suite Modules Info -->
         <div class="ob-settings-row">
           <div class="ob-settings-info">
@@ -5161,6 +5170,17 @@ Copyright (c) 2026 Zenithal, ArtCraft Team, WordCraft, GridCraft, and DeckCraft 
         });
       });
 
+      const openNativeShellBtn = document.getElementById("ob-btn-open-native-shell");
+      if (openNativeShellBtn) {
+        openNativeShellBtn.addEventListener("click", function () {
+          if (window.ObNative && typeof window.ObNative.openNativeShell === "function") {
+            closeSettingsModal();
+            window.ObNative.openNativeShell();
+          } else {
+            showToast("Install the GitHub Actions Compose build to launch the Native Hub");
+          }
+        });
+      }
       const reduceGlassInput = document.getElementById("ob-toggle-reduce-glass-input");
       const initReduceGlass = localStorage.getItem("officebreak.reduceGlassEffects") === "true";
       document.body.classList.toggle("ms-reduce-effects", initReduceGlass);

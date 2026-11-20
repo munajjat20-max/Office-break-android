@@ -1,6 +1,7 @@
 package com.storytold.officebreak.nativeui.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.storytold.officebreak.nativeui.data.NativeDocumentRepository
@@ -100,6 +101,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val values = DocumentSort.values()
         _sort.value = values[(_sort.value.ordinal + 1) % values.size]
     }
+
+    fun importFromSafUri(uri: Uri): DocumentRecord = docRepo.importFromSafUri(uri)
 
     fun createNew(module: AppModule, title: String = "Document"): DocumentRecord =
         docRepo.createDocument(title, module)
