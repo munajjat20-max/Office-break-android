@@ -67,10 +67,8 @@ impl eframe::App for OfficeBreakPcSuite {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-
-        // Top safe-area + unified 3-in-1 PC Suite Switcher Bar
-        egui::TopBottomPanel::top("office_break_suite_switcher")
+        // Top safe-area + unified 3-in-1 PC Suite Switcher Bar (egui 0.37 Panel::top)
+        egui::Panel::top("office_break_suite_switcher")
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(10, 15, 28))
@@ -81,7 +79,7 @@ impl eframe::App for OfficeBreakPcSuite {
                         bottom: 6,
                     }),
             )
-            .show(&ctx, |bar| {
+            .show(ui, |bar| {
                 bar.horizontal_wrapped(|h| {
                     let doc_sel = self.active == ActiveSuiteApp::DocBreak;
                     if h.selectable_label(
