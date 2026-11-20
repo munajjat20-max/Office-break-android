@@ -8,8 +8,8 @@
         android:shortcutLongLabel="@string/shortcut_new_doc_long">
         <intent
             android:action="com.storytold.officebreak.ACTION_SHORTCUT"
-            android:targetPackage="com.storytold.officebreak"
-            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:targetPackage="com.storytold.officebreak.molten"
+            android:targetClass="com.storytold.officebreak.OfficeBreakActivity"
             android:data="officebreak://shortcut/new_doc" />
     </shortcut>
     <shortcut
@@ -20,8 +20,8 @@
         android:shortcutLongLabel="@string/shortcut_new_sheet_long">
         <intent
             android:action="com.storytold.officebreak.ACTION_SHORTCUT"
-            android:targetPackage="com.storytold.officebreak"
-            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:targetPackage="com.storytold.officebreak.molten"
+            android:targetClass="com.storytold.officebreak.OfficeBreakActivity"
             android:data="officebreak://shortcut/new_sheet" />
     </shortcut>
     <shortcut
@@ -32,8 +32,8 @@
         android:shortcutLongLabel="@string/shortcut_new_slide_long">
         <intent
             android:action="com.storytold.officebreak.ACTION_SHORTCUT"
-            android:targetPackage="com.storytold.officebreak"
-            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:targetPackage="com.storytold.officebreak.molten"
+            android:targetClass="com.storytold.officebreak.OfficeBreakActivity"
             android:data="officebreak://shortcut/new_slide" />
     </shortcut>
     <shortcut
@@ -44,8 +44,8 @@
         android:shortcutLongLabel="@string/shortcut_open_file_long">
         <intent
             android:action="com.storytold.officebreak.ACTION_SHORTCUT"
-            android:targetPackage="com.storytold.officebreak"
-            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:targetPackage="com.storytold.officebreak.molten"
+            android:targetClass="com.storytold.officebreak.OfficeBreakActivity"
             android:data="officebreak://shortcut/open_file" />
     </shortcut>
 </shortcuts>

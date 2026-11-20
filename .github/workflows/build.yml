@@ -68,13 +68,9 @@ jobs:
             echo "OB_KEYSTORE_PATH=$RUNNER_TEMP/zenithal-release.p12" >> $GITHUB_ENV
           fi
 
-      - name: Run Automated JS & Motion Regression Suites
+      - name: Run Font & Native Suite Audit
         working-directory: .
         run: |
-          node tests/run_js_tests.js
-          node scripts/test_v264_regression.js
-          node tests/test_molten_motion.js
-          node tests/test_readfile_open.js
           python3 -m pip install --quiet fonttools
           python3 scripts/check_fonts.py
 

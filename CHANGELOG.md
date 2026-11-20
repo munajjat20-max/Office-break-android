@@ -1,3 +1,17 @@
+## [3.0.0] — Pure Native Rust 3-in-1 PC Suite (Zero WebGL / Zero WebView)
+
+### Removed
+- Removed all 116.69 MB of legacy WebGL/WASM bundles (`wordcraft-web`, `gridcraft-web`, `deckcraft-web`), WebView HTML/JS wrappers, 7 legacy Java WebView classes (`MainActivity.java`, `WebBridge.java`, `ObNative.java`, `ChunkSessionManager.java`, `MigrationManager.java`, `RecentFilesManager.java`, `TtsSentenceSplitter.java`), `androidx.webkit`, and legacy Node.js WebView tests.
+
+### Added
+- **`OfficeBreakActivity.kt` + `OfficeBreakFileRouter.kt`:** Pure native `NativeActivity` subclass handling Android SAF Open/Save pickers (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`), incoming "Open with Office Break" (`ACTION_VIEW` / `ACTION_EDIT`) intents, and Android app shortcuts.
+- **`native/officebreak-rust/src/android_saf_bridge.rs`:** Native JNI bridge wiring `WordServices`, `GridServices`, and `DeckServices` (`open_async`, `pick_picture_async`, `inbox`, `download`) directly to Android SAF.
+- **`OfficeBreakNativeUnitTest.kt`:** JUnit 4 tests for native extension routing and MIME mapping.
+
+### Kept
+- Unified `egui::FontDefinitions` (`android_pc_suite.rs`) fixing all `□□□□` tofu boxes across Doc Break, Eclipse Break, and Slide Break, backed by 24 authentic open-source fonts in `fonts/` verified by `scripts/check_fonts.py`.
+- Zero `INTERNET` permission (100% offline).
+
 # Changelog
 
 ## [2.6.7] — Unified Home + Shared Font Library
