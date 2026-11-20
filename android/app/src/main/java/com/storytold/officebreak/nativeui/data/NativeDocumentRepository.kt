@@ -7,7 +7,6 @@ import com.storytold.officebreak.nativeui.model.DocumentRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
 import java.util.UUID
 
 /**
@@ -26,22 +25,19 @@ class NativeDocumentRepository(context: Context) {
     fun reloadFromNativeRecents() {
         val loaded = mutableListOf<DocumentRecord>()
         try {
-            val json = recentManager.getRecentFilesJson()
-            val arr = JSONArray(json)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val name = obj.optString("name", "Document.docx")
-                val uri = obj.optString("uri", "")
-                val size = obj.optLong("size", 0L)
-                val ts = obj.optLong("lastOpenedMs", System.currentTimeMillis())
+            val entries: List<RecentFilesManager.RecentEntry> = recentManager.getEntries()
+            for (entry in entries) {
+                val name = entry.displayName?.ifBlank { "Document.docx" } ?: "Document.docx"
+                val id = entry.docId?.ifBlank { UUID.randomUUID().toString() } ?: UUID.randomUUID().toString()
+                val uri = entry.uriString?.takeIf { it.isNotBlank() }
                 loaded.add(
                     DocumentRecord(
-                        id = obj.optString("docId", "").ifBlank { UUID.randomUUID().toString() },
+                        id = id,
                         name = name,
                         module = inferModule(name),
-                        uri = uri.ifBlank { null },
-                        sizeBytes = size,
-                        updatedAtMs = ts
+                        uri = uri,
+                        sizeBytes = entry.size,
+                        updatedAtMs = entry.lastOpenedMs
                     )
                 )
             }
@@ -94,7 +90,7 @@ class NativeDocumentRepository(context: Context) {
     fun deleteDocument(id: String) {
         val target = _documents.value.firstOrNull { it.id == id }
         if (target?.uri != null) {
-            try { recentManager.removeUri(target.uri) } catch (_: Exception) {}
+            try { recentManager.removeByUri(target.uri) } catch (_: Exception) {}
         }
         _documents.value = _documents.value.filterNot { it.id == id }
     }
