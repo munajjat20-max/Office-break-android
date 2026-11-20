@@ -1,0 +1,38 @@
+# Changelog
+
+## [2.6.6] - 2026-11-20 (Molten Silica Edition)
+### Added
+- **MS-MOTION-001 Dynamic Animation System (`molten-motion.js`, `index.html`, `docs/MS_MOTION_AUDIT.md`, `tests/test_molten_motion.js`)**: Added demand-driven spring-damper press/release physics (`M2`/`M3`), 1:1 pointer tracking + specular/refraction highlights (`M4`/`M7`/`M8`), FLIP selection morphing (`M5`), trigger-origin modal expansion (`M6`), subtle CSS idle glint (`M1`), adaptive quality, `visibilitychange` pause/resume, `prefers-reduced-motion` / `T0` fallback, and WebGL2 context-loss/restore recovery.
+- **Full Molten Silica UI (`index.html`)**: Applied ambient optical obsidian backdrop, `T1b` (`8px` blur) frost on sidebar/topbar/suite bar, `T1c` (`16px` blur + `squircle`) on modals, `T1a` clear-glass cards/rows/pills (`9px` radius), AMOLED compatibility, and **Reduce Glass Effects (`T0` Solid)** toggle in Settings.
+- **Clean Side-by-Side Build**: Built directly from clean `v2.6.4` source with zero Glass Lab test pages, packaged as `com.storytold.officebreak.molten` (**Office Break Molten**) with its own RSA-4096 signing key.
+
+## [2.6.2] - 2026-11-18
+### Added
+- **Engine Canvas Touch & Stylus Polish (`B1`)**: Added `pointercancel` and `touchcancel` stuck-drag recovery (`resetCanvasPointerStateOnCancel`) and capture-phase 500ms stationary long-press + two-finger tap + stylus barrel-button floating context mini-toolbar across `docbreak-engine.html`, `gridcraft-engine.html`, and `deckcraft-engine.html`.
+- **Persisted SAF Recent Files (`B2`)**: Added `RecentFilesManager.java`, `ObNative` (`getRecentFilesJson`, `openPersistedRecentUri`, `removeRecentUri`), and `OfficeBreakAndroid` recent-file helpers with deduplication and 25-entry LRU persistence.
+- **Android App Shortcuts (`B3`)**: Added `res/xml/shortcuts.xml` (`new_doc`, `new_sheet`, `new_slide`, `open_file`), `<meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />` in `AndroidManifest.xml`, and `window.onAndroidAppShortcut` routing in `MainActivity.java` and `index.html`.
+
+## [2.6.0] - 2026-11-18
+### Added
+- **HTTPS Asset-Loader Origin (`O1`)**: Migrated main WebView origin from `file://` to `https://appassets.androidplatform.net/` via `androidx.webkit.WebViewAssetLoader` with a custom wrapping handler that forces `application/wasm` for `.wasm`, `text/javascript` for `.js`, adds `Cache-Control` headers, and returns `404 Not Found` for any external host.
+- **Origin-Pinned Messaging & Protocol Cleanup (`O2`)**: Replaced all 24 `window.location.protocol === "file:"` checks across `index.html`, `docbreak-engine.html`, `gridcraft-engine.html`, `deckcraft-engine.html`, and `android-bridge.js` with `window.OfficeBreakAndroid.isAndroid`, pinned `postMessage` target origins to `location.origin`, and verified `event.origin` on receive.
+- **Automated `file://` to `https://` IndexedDB/localStorage Migration Bridge (`O3`, `O7`)**: Added `migrate.html`, `MigrationManager.java`, and `/__ob__/migrate/<name>` to stream existing projects and settings from the legacy `file://` origin into `filesDir/migration/`, import them into the `https://appassets.androidplatform.net` stores on first launch, delete temporary migration files, and enforce `migration_done` idempotency so migration never runs twice.
+- **Main WebView File-Access Lockdown (`O4`)**: Flipped `setAllowFileAccess(false)` and `setAllowFileAccessFromFileURLs(false)` on the main WebView.
+- **Startup Performance Telemetry (`O5`)**: Added `window.__obStartupMetrics` (`hubInteractiveMs` and `firstEngineReadyMs`) using `performance.now()` and enabled `WebAssembly.compileStreaming` over the `https://` origin.
+
+## [2.5.4] - 2026-11-18
+### Added
+- **Standard Gradle Build System & GitHub Actions CI (`T1.1`–`T1.4`)**: Added full Android Gradle project (`compileSdk 36`, `targetSdk 36`, `minSdk 29`, `versionCode 254`, `versionName "2.5.4"`) with `syncWebAssets` Gradle task and `.github/workflows/build.yml` automated test, lint, and signed release workflow.
+- **Native Bridge (`ObNative` & `android-bridge.js`, `N5`–`N10`, `N12`)**:
+  - Chunked file-open token registry (`ObNative.readChunk`, up to 512 KB per call, supporting files up to 512 MB without 32 MB truncation or full-file Base64 URL strings) and `OpenableColumns.DISPLAY_NAME` resolution (fixing `msf:1234` filenames).
+  - Atomic chunked file-save sessions (`ObNative.beginSave`, `writeChunk`, `endSave`) writing to a temporary file before copying via `openOutputStream(uri, "wt")` with persisted SAF URI support (`takePersistableUriPermission`).
+  - True Android Share Sheet integration (`ObNative.shareFile` via `androidx.core.content.FileProvider` exposing `cache/share/`).
+  - Native clipboard bridge (`ObNative.clipboardSet` / `clipboardGet`), native SpeechRecognizer dictation (`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`), and sentence-split TextToSpeech read-aloud (`TtsSentenceSplitter`).
+- **WebView Lifecycle, Crash Recovery & Memory Control (`N2`, `N3`, `N11`, `N13`, `N14`)**:
+  - Added `OnBackPressedCallback` synchronized with JS `ObNative.setBackIntercept(boolean)` and boolean return values from `window.wbOnAndroidBackPressed()`.
+  - Added `onRenderProcessGone` crash recovery with a 2-in-10s crash-loop guard dialog, `onTrimMemory` tab unloading (`window.__obOnMemoryPressure`), and `navigator.deviceMemory`-based mounted-tab limits (`>=8 GB -> 5`, `>=4 GB -> 3`, else `2`).
+  - Hardened `WebSettings` (`setAllowContentAccess(false)`, `setAllowUniversalAccessFromFileURLs(false)`, `setMixedContentMode(MIXED_CONTENT_NEVER_ALLOW)`, `setSupportZoom(false)`).
+- **Font Licensing & Attribution Transparency (`C1`–`C3`)**: Added `FONTS-NOTICE.md` and `licenses/` (`OFL-1.1.txt`, `Apache-2.0.txt`, `AGPL-3.0-Font-Exception.txt`, `Bitstream-Vera-DejaVu.txt`), updated `NOTICE.md` and `README.md`, and unified version display (`2.5.4`).
+
+## [2.5.3] - 2026-11-17
+- Hardened APK signing block (v2 + v3 4096-bit RSA under `CN=Zenithal`) and uncompressed 4-byte aligned `classes.dex`.

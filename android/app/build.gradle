@@ -1,0 +1,122 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    namespace 'com.storytold.officebreak'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.storytold.officebreak.molten"
+        minSdk 29
+        targetSdk 36
+        versionCode 266
+        versionName "2.6.6"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("OB_KEYSTORE_PATH")
+            if (ksPath != null && !ksPath.isEmpty()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("OB_KEYSTORE_PASSWORD") ?: ""
+                keyAlias System.getenv("OB_KEY_ALIAS") ?: "zenithal"
+                keyPassword System.getenv("OB_KEY_PASSWORD") ?: ""
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (System.getenv("OB_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildFeatures {
+        buildConfig true
+        compose true
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds true
+    }
+}
+
+tasks.register('syncWebAssets', Copy) {
+    description = 'Copies single-source-of-truth web assets from repo root into app/src/main/assets/public/'
+    from(rootProject.file('..')) {
+        include 'index.html'
+        include 'migrate.html'
+        include 'android-bridge.js'
+        include 'office-break-shared.js'
+        include 'molten-motion.js'
+        include 'docbreak-engine.html'
+        include 'gridcraft-engine.html'
+        include 'deckcraft-engine.html'
+        include 'wordcraft-web-bc9cdbc0b42827ee.js'
+        include 'wordcraft-web-bc9cdbc0b42827ee_bg.wasm'
+        include 'wordcraft-fa59e09a3f921e03.ico'
+        include 'gridcraft-web-fdc723373f2aa0d8.js'
+        include 'gridcraft-web-fdc723373f2aa0d8_bg.wasm'
+        include 'gridcraft-45f84b7721cb79a9.ico'
+        include 'deckcraft-web-f863e8c546b80fd1.js'
+        include 'deckcraft-web-f863e8c546b80fd1_bg.wasm'
+        include 'deckcraft-b8fcbb36ecec0385.ico'
+        include 'snippets/**'
+        include 'fonts/**'
+        include 'licenses/**'
+        include 'NOTICE.md'
+        include 'FONTS-NOTICE.md'
+        include 'LICENSE-MIT'
+        include 'LICENSE-APACHE'
+        include 'DECKCRAFT-*'
+        include 'GRIDCRAFT-*'
+    }
+    into layout.projectDirectory.dir('src/main/assets/public')
+}
+
+preBuild.dependsOn tasks.named('syncWebAssets')
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+
+    // Phase 1 (ZEN-NATIVE-FOUNDATION-001): Jetpack Compose + Navigation + ViewModel
+    implementation platform('androidx.compose:compose-bom:2025.04.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'androidx.navigation:navigation-compose:2.8.9'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+
+    testImplementation 'junit:junit:4.13.2'
+}

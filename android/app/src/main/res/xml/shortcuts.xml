@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_doc"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_doc_short"
+        android:shortcutLongLabel="@string/shortcut_new_doc_long">
+        <intent
+            android:action="com.storytold.officebreak.ACTION_SHORTCUT"
+            android:targetPackage="com.storytold.officebreak"
+            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:data="officebreak://shortcut/new_doc" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_sheet"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_sheet_short"
+        android:shortcutLongLabel="@string/shortcut_new_sheet_long">
+        <intent
+            android:action="com.storytold.officebreak.ACTION_SHORTCUT"
+            android:targetPackage="com.storytold.officebreak"
+            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:data="officebreak://shortcut/new_sheet" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_slide"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_slide_short"
+        android:shortcutLongLabel="@string/shortcut_new_slide_long">
+        <intent
+            android:action="com.storytold.officebreak.ACTION_SHORTCUT"
+            android:targetPackage="com.storytold.officebreak"
+            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:data="officebreak://shortcut/new_slide" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_file"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_open_file_short"
+        android:shortcutLongLabel="@string/shortcut_open_file_long">
+        <intent
+            android:action="com.storytold.officebreak.ACTION_SHORTCUT"
+            android:targetPackage="com.storytold.officebreak"
+            android:targetClass="com.storytold.officebreak.MainActivity"
+            android:data="officebreak://shortcut/open_file" />
+    </shortcut>
+</shortcuts>

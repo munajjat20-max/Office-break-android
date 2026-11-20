@@ -1,0 +1,21 @@
+GNU AFFERO GENERAL PUBLIC LICENSE Version 3, 19 November 2007
+WITH URW++ / GHOSTSCRIPT FONT EXCEPTION
+
+Applies to URW++ Design & Development Base35 Fonts (Copyright 2014 (URW)++ Design & Development):
+- C059 (Century Schoolbook substitute)
+- P052 (Palatino substitute, also bundled with internal family name Palatino Linotype)
+- URW Bookman (also bundled with internal family name Bookman Old Style)
+- URW Gothic (Avant Garde / Century Gothic substitute)
+- Z003 (Chancery Medium Italic)
+- Nimbus Sans / Nimbus Roman derivatives (bundled as Helvetica, Georgia, Garamond, Trebuchet MS substitutes)
+
+FONT EXCEPTION
+As a special exception, permission is granted to include these font programs in a
+document or application and to distribute documents or applications containing
+embedded or bundled copies of these fonts without subjecting the document or
+application itself to the GNU Affero General Public License, provided that this
+copyright notice, license notice, and font exception appear in all supporting
+documentation for the font files.
+
+Full text of the GNU Affero General Public License v3.0 is available at:
+https://www.gnu.org/licenses/agpl-3.0.txt

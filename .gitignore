@@ -1,0 +1,22 @@
+# Keystores and signing secrets (NEVER commit)
+*.p12
+*.jks
+*.pem
+*.keystore
+
+# Build outputs & caches
+build/
+.gradle/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+node_modules/
+*.apk
+*.ap_
+*.aab
+*.dex
+
+# Synced web assets target (populated from repo root by Gradle syncWebAssets)
+android/app/src/main/assets/public/
+android/app/src/main/assets/index.html

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Office Break</string>
+    <string name="title_activity_main">Office Break</string>
+    <string name="package_name">com.storytold.officebreak</string>
+    <string name="custom_url_scheme">com.storytold.officebreak</string>
+    <string name="shortcut_new_doc_short">New Doc</string>
+    <string name="shortcut_new_doc_long">New Doc Break Document</string>
+    <string name="shortcut_new_sheet_short">New Sheet</string>
+    <string name="shortcut_new_sheet_long">New Eclipse Break Spreadsheet</string>
+    <string name="shortcut_new_slide_short">New Slide</string>
+    <string name="shortcut_new_slide_long">New Slide Break Presentation</string>
+    <string name="shortcut_open_file_short">Open File</string>
+    <string name="shortcut_open_file_long">Open File from Storage</string>
+</resources>

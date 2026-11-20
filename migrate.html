@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Office Break v2.6.2 Origin Migration</title>
+</head>
+<body style="background:#000;color:#888;font-family:sans-serif;font-size:12px;">
+  <script>
+    (function () {
+      "use strict";
+      var CHUNK_BYTES = 256 * 1024;
+
+      function bytesToBase64(u8) {
+        if (!u8 || !u8.length) return "";
+        var chunks = [];
+        var step = 0x8000;
+        for (var i = 0; i < u8.length; i += step) {
+          chunks.push(String.fromCharCode.apply(null, u8.subarray(i, i + step)));
+        }
+        return window.btoa(chunks.join(""));
+      }
+
+      function readAllFromStore(db, storeName) {
+        return new Promise(function (resolve) {
+          if (!db.objectStoreNames.contains(storeName)) {
+            resolve([]);
+            return;
+          }
+          try {
+            var tx = db.transaction(storeName, "readonly");
+            var store = tx.objectStore(storeName);
+            var req = store.getAll();
+            req.onsuccess = function () { resolve(req.result || []); };
+            req.onerror = function () { resolve([]); };
+          } catch (_) {
+            resolve([]);
+          }
+        });
+      }
+
+      function openDbIfExists(dbName) {
+        return new Promise(function (resolve) {
+          if (typeof indexedDB === "undefined") {
+            resolve(null);
+            return;
+          }
+          var existed = true;
+          var req = indexedDB.open(dbName);
+          req.onupgradeneeded = function (ev) {
+            existed = false;
+            try { ev.target.transaction.abort(); } catch (_) {}
+          };
+          req.onsuccess = function () {
+            var db = req.result;
+            if (!existed) {
+              try { db.close(); } catch (_) {}
+              resolve(null);
+              return;
+            }
+            resolve(db);
+          };
+          req.onerror = function () { resolve(null); };
+        });
+      }
+
+      async function runExport() {
+        var native = window.ObNative;
+        if (!native || typeof native.completeMigrationExport !== "function") {
+          return;
+        }
+        try {
+          if (typeof native.isMigrationDone === "function" && native.isMigrationDone()) {
+            return;
+          }
+          // 1. Collect localStorage settings
+          var settings = {};
+          var hasSettings = false;
+          try {
+            for (var i = 0; i < localStorage.length; i++) {
+              var k = localStorage.key(i);
+              if (k) {
+                settings[k] = localStorage.getItem(k);
+                hasSettings = true;
+              }
+            }
+          } catch (_) {}
+
+          if (hasSettings && typeof native.saveMigrationSettings === "function") {
+            native.saveMigrationSettings(JSON.stringify(settings));
+          }
+
+          // 2. Read legacy IndexedDB ("officebreak_unified_workspace_v2")
+          var manifest = [];
+          var db = await openDbIfExists("officebreak_unified_workspace_v2");
+          if (db) {
+            var metas = await readAllFromStore(db, "projects");
+            var payloads = await readAllFromStore(db, "payloads");
+            var payloadMap = {};
+            for (var pIdx = 0; pIdx < payloads.length; pIdx++) {
+              var pItem = payloads[pIdx];
+              if (pItem && pItem.id) payloadMap[pItem.id] = pItem.bytes;
+            }
+
+            for (var mIdx = 0; mIdx < metas.length; mIdx++) {
+              var meta = metas[mIdx];
+              if (!meta || !meta.id) continue;
+              var raw = payloadMap[meta.id];
+              var u8 = raw instanceof Uint8Array ? raw : (raw ? new Uint8Array(raw) : new Uint8Array(0));
+              var itemKey = "proj_" + String(meta.id).replace(/[^a-zA-Z0-9._-]/g, "_");
+              native.beginMigrationItem(itemKey);
+              var off = 0;
+              while (off < u8.byteLength) {
+                var slice = u8.subarray(off, Math.min(off + CHUNK_BYTES, u8.byteLength));
+                native.writeMigrationChunk(itemKey, bytesToBase64(slice));
+                off += slice.byteLength;
+              }
+              native.endMigrationItem(itemKey);
+              manifest.push({
+                itemKey: itemKey,
+                meta: meta,
+                byteLength: u8.byteLength
+              });
+            }
+            try { db.close(); } catch (_) {}
+          }
+
+          if (!hasSettings && manifest.length === 0) {
+            native.completeMigrationExport("[]");
+          } else {
+            native.completeMigrationExport(JSON.stringify({
+              hasSettings: hasSettings,
+              items: manifest
+            }));
+          }
+        } catch (err) {
+          if (typeof native.reportMigrationError === "function") {
+            native.reportMigrationError(String(err && err.message ? err.message : err));
+          }
+        }
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", runExport);
+      } else {
+        runExport();
+      }
+    })();
+  </script>
+</body>
+</html>
