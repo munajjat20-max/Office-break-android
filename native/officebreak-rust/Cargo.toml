@@ -1,6 +1,6 @@
 [package]
 name = "officebreak_native"
-version = "3.3.0"
+version = "3.3.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Office Break v3.1.0 — 100% Native Android Rust 3-in-1 PC Suite with Unified Home + SAF Export/Print"

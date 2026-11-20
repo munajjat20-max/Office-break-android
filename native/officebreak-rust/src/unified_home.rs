@@ -46,6 +46,7 @@ impl SuiteKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum AppThemeChoice {
+    System,
     Light,
     Dark,
     Amoled,
@@ -110,9 +111,9 @@ impl Default for SuiteOptions {
             autosave_projects: true,
             amoled_mode: false,
             reduce_glass: false,
-            doc_theme: AppThemeChoice::Dark,
-            slide_theme: AppThemeChoice::Dark,
-            sheet_theme: AppThemeChoice::Dark,
+            doc_theme: AppThemeChoice::System,
+            slide_theme: AppThemeChoice::System,
+            sheet_theme: AppThemeChoice::System,
         }
     }
 }
@@ -205,6 +206,7 @@ pub enum HomeAction {
         name: String,
         bytes: Vec<u8>,
     },
+    ThemesChanged,
 }
 
 pub struct UnifiedHomeState {
@@ -313,6 +315,40 @@ impl UnifiedHomeState {
         }
     }
 
+    pub fn register_created_doc(&mut self, name: &str, kind: SuiteKind, tag: &str) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let base_stem = std::path::Path::new(name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Document");
+        let ext = std::path::Path::new(name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or(kind.ext());
+        let mut final_name = name.to_string();
+        let mut n = 2usize;
+        while self.docs.iter().any(|d| d.name.eq_ignore_ascii_case(&final_name)) {
+            final_name = format!("{base_stem} {n}.{ext}");
+            n += 1;
+        }
+        let id = format!("doc_{now}_{}", self.docs.len() + 1);
+        self.docs.push(LibraryDoc {
+            id,
+            name: final_name.clone(),
+            kind,
+            tag: if tag.is_empty() { "General".into() } else { tag.to_string() },
+            pinned: false,
+            modified_epoch: now,
+            size_bytes: 0,
+            file_rel: String::new(),
+        });
+        self.save_index();
+        final_name
+    }
+
     pub fn upsert_library_doc(&mut self, name: &str, kind: SuiteKind, tag: &str, bytes: &[u8]) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -364,6 +400,15 @@ impl UnifiedHomeState {
         };
         let _ = fs::write(self.data_dir.join("recovery").join(fname), bytes);
         let _ = fs::write(self.data_dir.join("recovery").join(format!("{fname}.meta")), name);
+    }
+
+    fn dark_modal_frame(amoled: bool) -> egui::Frame {
+        let bg = if amoled { Color32::from_rgb(8, 10, 16) } else { Color32::from_rgb(17, 24, 39) };
+        egui::Frame::NONE
+            .fill(bg)
+            .stroke(Stroke::new(1.0, Color32::from_rgb(51, 65, 95)))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::same(18))
     }
 
     fn apply_dark_hub_visuals(ui: &mut Ui, amoled: bool) {
@@ -437,6 +482,7 @@ impl UnifiedHomeState {
         let mut changed = false;
         ui.horizontal(|h| {
             for (choice, lbl) in [
+                (AppThemeChoice::System, "System"),
                 (AppThemeChoice::Light, "Light"),
                 (AppThemeChoice::Dark, "Dark"),
                 (AppThemeChoice::Amoled, "AMOLED"),
@@ -489,7 +535,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.3.0").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                                pill.label(RichText::new("v3.3.1").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                             if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
@@ -629,13 +675,25 @@ impl UnifiedHomeState {
         if self.show_create_modal {
             let mut open = true;
             egui::Window::new("Create")
-                .open(&mut open)
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .fixed_size(vec2(520.0, 480.0))
+                .frame(Self::dark_modal_frame(amoled))
+                .fixed_size(vec2(540.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
-                    w.add_space(4.0);
+                    Self::apply_dark_hub_visuals(w, amoled);
+                    w.horizontal(|hdr| {
+                        hdr.label(RichText::new("Create").size(18.0).strong().color(text_main));
+                        hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(text_dim)).frame(false)).clicked() {
+                                open = false;
+                            }
+                        });
+                    });
+                    w.add_space(8.0);
+                    w.separator();
+                    w.add_space(10.0);
                     egui::Grid::new("create_quick_grid").num_columns(2).spacing(vec2(12.0, 12.0)).show(w, |g| {
                         let quick_items: &[(&str, Color32, &str, &str, Option<SuiteKind>)] = &[
                             ("W", Color32::from_rgb(59, 130, 246), "New doc", "Doc Break (Word)", Some(SuiteKind::DocBreak)),
@@ -700,19 +758,22 @@ impl UnifiedHomeState {
                                     .corner_radius(CornerRadius::same(10))
                                     .inner_margin(Margin::same(10))
                                     .show(g, |card| {
-                                        card.set_width(226.0);
-                                        let (bar_rect, _) = card.allocate_exact_size(vec2(card.available_width(), 2.5), egui::Sense::hover());
-                                        card.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
-                                        card.add_space(6.0);
-                                        card.horizontal(|top| {
-                                            top.label(RichText::new(badge).strong().color(badge_col));
-                                            top.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                                let kind_lbl = if tpl.param == "blank" || tpl.param.is_empty() { "BLANK" } else { "TEMPLATE" };
-                                                rt.label(RichText::new(kind_lbl).size(10.0).color(text_dim));
+                                        card.set_width(232.0);
+                                        card.vertical(|v| {
+                                            let (bar_rect, _) = v.allocate_exact_size(vec2(232.0, 3.0), egui::Sense::hover());
+                                            v.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
+                                            v.add_space(6.0);
+                                            v.horizontal(|top| {
+                                                top.label(RichText::new(badge).strong().color(badge_col));
+                                                top.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                                    let kind_lbl = if tpl.param == "blank" || tpl.param.is_empty() { "BLANK" } else { "TEMPLATE" };
+                                                    rt.label(RichText::new(kind_lbl).size(10.0).color(text_dim));
+                                                });
                                             });
+                                            v.add_space(4.0);
+                                            v.label(RichText::new(tpl.title).strong().size(13.0).color(text_main));
+                                            v.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
                                         });
-                                        card.label(RichText::new(tpl.title).strong().size(13.0).color(text_main));
-                                        card.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
                                     })
                                     .response
                                     .interact(egui::Sense::click());
@@ -741,13 +802,26 @@ impl UnifiedHomeState {
         if self.show_settings_modal {
             let mut open = true;
             let mut dirty = false;
-            egui::Window::new("⚙  Settings")
-                .open(&mut open)
+            egui::Window::new("Settings")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .fixed_size(vec2(520.0, 490.0))
+                .frame(Self::dark_modal_frame(amoled))
+                .fixed_size(vec2(560.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
+                    Self::apply_dark_hub_visuals(w, amoled);
+                    w.horizontal(|hdr| {
+                        hdr.label(RichText::new("⚙  Settings").size(18.0).strong().color(text_main));
+                        hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(text_dim)).frame(false)).clicked() {
+                                open = false;
+                            }
+                        });
+                    });
+                    w.add_space(8.0);
+                    w.separator();
+                    w.add_space(10.0);
                     ScrollArea::vertical().id_salt("settings_modal_scroll").show(w, |s| {
                         s.horizontal(|h| {
                             h.vertical(|v| {
@@ -815,7 +889,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.3.0 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.3.1 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -841,6 +915,7 @@ impl UnifiedHomeState {
                 });
             if dirty {
                 self.save_options();
+                action = HomeAction::ThemesChanged;
             }
             if !open {
                 self.show_settings_modal = false;
@@ -850,6 +925,7 @@ impl UnifiedHomeState {
         // Delete Confirmation Modal
         if let Some(doc) = self.delete_target.clone() {
             egui::Window::new("Delete Document?")
+                .frame(Self::dark_modal_frame(amoled))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
@@ -875,6 +951,7 @@ impl UnifiedHomeState {
             let mut keep_open = true;
             let mut commit = false;
             egui::Window::new("Rename Document")
+                .frame(Self::dark_modal_frame(amoled))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
@@ -997,27 +1074,29 @@ impl UnifiedHomeState {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::same(12))
                         .show(h, |card| {
-                            card.set_width(176.0);
-                            card.set_height(82.0);
-                            let (bar_rect, _) = card.allocate_exact_size(vec2(card.available_width(), 2.5), egui::Sense::hover());
-                            card.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
-                            card.add_space(8.0);
-                            card.horizontal(|top| {
-                                egui::Frame::new()
-                                    .fill(Color32::from_rgb(30, 41, 59))
-                                    .corner_radius(CornerRadius::same(5))
-                                    .inner_margin(Margin::symmetric(6, 2))
-                                    .show(top, |b| {
-                                        b.label(RichText::new(badge).strong().size(11.5).color(badge_col));
+                            card.vertical(|v| {
+                                v.set_width(184.0);
+                                v.set_min_height(86.0);
+                                let (bar_rect, _) = v.allocate_exact_size(vec2(184.0, 3.0), egui::Sense::hover());
+                                v.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
+                                v.add_space(8.0);
+                                v.horizontal(|top| {
+                                    egui::Frame::new()
+                                        .fill(Color32::from_rgb(30, 41, 59))
+                                        .corner_radius(CornerRadius::same(5))
+                                        .inner_margin(Margin::symmetric(6, 2))
+                                        .show(top, |b| {
+                                            b.label(RichText::new(badge).strong().size(11.5).color(badge_col));
+                                        });
+                                    top.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                        let kind_lbl = if tpl.param == "blank" || tpl.param.is_empty() { "BLANK" } else { "TEMPLATE" };
+                                        rt.label(RichText::new(kind_lbl).size(10.0).color(text_dim));
                                     });
-                                top.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                    let kind_lbl = if tpl.param == "blank" || tpl.param.is_empty() { "BLANK" } else { "TEMPLATE" };
-                                    rt.label(RichText::new(kind_lbl).size(10.0).color(text_dim));
                                 });
+                                v.add_space(6.0);
+                                v.label(RichText::new(tpl.title).strong().size(13.5).color(text_main));
+                                v.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
                             });
-                            card.add_space(6.0);
-                            card.label(RichText::new(tpl.title).strong().size(13.5).color(text_main));
-                            card.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
                         })
                         .response
                         .interact(egui::Sense::click());
@@ -1111,9 +1190,12 @@ impl UnifiedHomeState {
                                 });
                             h.add_space(6.0);
                             if h.button(RichText::new(&doc.name).strong().color(text_main)).clicked() {
-                                if let Ok(bytes) = fs::read(self.data_dir.join(&doc.file_rel)) {
-                                    action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
-                                }
+                                let bytes = if doc.file_rel.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    fs::read(self.data_dir.join(&doc.file_rel)).unwrap_or_default()
+                                };
+                                action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
                             }
                             h.add_space(16.0);
                             egui::Frame::new()
@@ -1390,7 +1472,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.3.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.3.1 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

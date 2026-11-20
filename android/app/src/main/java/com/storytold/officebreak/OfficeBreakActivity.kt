@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -56,11 +57,13 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeSwitchApp(appHint: Int)
     private external fun nativeOnBackPressed(): Boolean
     private external fun nativeOnInsetsChanged(topDp: Int, bottomDp: Int, imeDp: Int)
+    private external fun nativeOnSystemThemeChanged(isDark: Boolean)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupWindowInsetsListener()
         setupBackNavigation()
+        reportSystemTheme(resources.configuration)
         handleIncomingIntent(intent)
     }
 
@@ -68,6 +71,16 @@ class OfficeBreakActivity : NativeActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        reportSystemTheme(newConfig)
+    }
+
+    private fun reportSystemTheme(config: Configuration) {
+        val isDark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        nativeOnSystemThemeChanged(isDark)
     }
 
     override fun onDestroy() {

@@ -27,6 +27,7 @@ pub enum NativeBridgeEvent {
     },
     SwitchApp(i32),
     BackPressed,
+    SystemThemeChanged(bool),
 }
 
 struct AndroidHost {
@@ -41,6 +42,7 @@ static HAS_BACK_TARGET: AtomicBool = AtomicBool::new(false);
 static INSET_TOP_DP: AtomicI32 = AtomicI32::new(32);
 static INSET_BOTTOM_DP: AtomicI32 = AtomicI32::new(0);
 static INSET_IME_DP: AtomicI32 = AtomicI32::new(0);
+static SYSTEM_DARK_MODE: AtomicBool = AtomicBool::new(true);
 
 fn queue() -> &'static Mutex<Vec<NativeBridgeEvent>> {
     EVENT_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
@@ -56,6 +58,10 @@ pub fn inset_top_dp() -> i32 {
 
 pub fn inset_bottom_dp() -> i32 {
     INSET_BOTTOM_DP.load(Ordering::Relaxed).clamp(0, 96)
+}
+
+pub fn system_is_dark() -> bool {
+    SYSTEM_DARK_MODE.load(Ordering::Relaxed)
 }
 
 pub fn inset_ime_dp() -> i32 {
@@ -350,4 +356,19 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     INSET_TOP_DP.store(top_dp, Ordering::Relaxed);
     INSET_BOTTOM_DP.store(bottom_dp, Ordering::Relaxed);
     INSET_IME_DP.store(ime_dp, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnSystemThemeChanged<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _this: JClass<'local>,
+    is_dark: jboolean,
+) {
+    let dark = is_dark != JNI_FALSE;
+    SYSTEM_DARK_MODE.store(dark, Ordering::Relaxed);
+    if let Ok(mut q) = queue().lock() {
+        q.push(NativeBridgeEvent::SystemThemeChanged(dark));
+    }
 }

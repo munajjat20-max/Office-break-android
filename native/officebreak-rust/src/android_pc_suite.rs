@@ -31,7 +31,7 @@ use wordcraft_ui_egui::{
 use crate::android_saf_bridge::{
     self, NativeBridgeEvent, APP_DOC_BREAK, APP_ECLIPSE_BREAK, APP_SLIDE_BREAK,
 };
-use crate::unified_home::{HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
+use crate::unified_home::{AppThemeChoice, HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
 
 const MAX_TABS: usize = 6;
 const RIBBON_SAFE_Y: f32 = 165.0;
@@ -299,6 +299,12 @@ struct OpenTab {
     engine: TabEngine,
 }
 
+impl OpenTab {
+    fn name_matches(&self, name: &str, kind: SuiteKind) -> bool {
+        self.kind == kind && self.title.eq_ignore_ascii_case(name)
+    }
+}
+
 #[derive(Default)]
 struct TouchGestureState {
     touches: HashMap<u64, Pos2>,
@@ -474,6 +480,55 @@ impl OfficeBreakPcSuite {
         suite
     }
 
+    fn resolve_dark_for_kind(&self, kind: SuiteKind) -> bool {
+        let choice = match kind {
+            SuiteKind::DocBreak => self.home.options.doc_theme,
+            SuiteKind::EclipseBreak => self.home.options.sheet_theme,
+            SuiteKind::SlideBreak => self.home.options.slide_theme,
+        };
+        match choice {
+            AppThemeChoice::System => android_saf_bridge::system_is_dark(),
+            AppThemeChoice::Light => false,
+            AppThemeChoice::Dark | AppThemeChoice::Amoled => true,
+        }
+    }
+
+    fn apply_theme_to_tab(tab: &mut OpenTab, dark: bool, ctx: &egui::Context) {
+        match &mut tab.engine {
+            TabEngine::Word(_, tx, _) => {
+                let (req, _) = WordControlRequest::new(
+                    "engine.execute",
+                    json!({ "command": "ui.theme", "params": { "value": if dark { "dark" } else { "light" } } }),
+                );
+                let _ = tx.send(req);
+            }
+            TabEngine::Sheet(sheet, _, _) => {
+                sheet.ui.dark = dark;
+                sheet.ui.system_theme = false;
+                SheetApp::setup_context(ctx, dark);
+            }
+            TabEngine::Slide(_, tx, _) => {
+                let (req, _) = DeckControlRequest::new("ui.set", json!({ "dark": dark }));
+                let _ = tx.send(req);
+            }
+        }
+    }
+
+    fn apply_themes_to_all_tabs(&mut self, ctx: &egui::Context) {
+        let doc_dark = self.resolve_dark_for_kind(SuiteKind::DocBreak);
+        let sheet_dark = self.resolve_dark_for_kind(SuiteKind::EclipseBreak);
+        let slide_dark = self.resolve_dark_for_kind(SuiteKind::SlideBreak);
+        for tab in &mut self.tabs {
+            let dark = match tab.kind {
+                SuiteKind::DocBreak => doc_dark,
+                SuiteKind::EclipseBreak => sheet_dark,
+                SuiteKind::SlideBreak => slide_dark,
+            };
+            Self::apply_theme_to_tab(tab, dark, ctx);
+        }
+        ctx.request_repaint();
+    }
+
     fn active_tab_mut(&mut self) -> Option<&mut OpenTab> {
         let idx = self.active_tab_idx?;
         self.tabs.get_mut(idx)
@@ -534,17 +589,25 @@ impl OfficeBreakPcSuite {
             }
         };
 
-        self.tabs.push(OpenTab {
+        let final_title = if template_param.is_some() {
+            self.home.register_created_doc(&title, kind, "General")
+        } else {
+            title
+        };
+        let dark = self.resolve_dark_for_kind(kind);
+        let mut new_tab = OpenTab {
             id,
-            title: title.clone(),
+            title: final_title.clone(),
             kind,
             engine,
-        });
+        };
+        Self::apply_theme_to_tab(&mut new_tab, dark, ctx);
+        self.tabs.push(new_tab);
         let new_idx = self.tabs.len() - 1;
         self.active_tab_idx = Some(new_idx);
         self.show_home = false;
         self.home.active_export_kind = kind;
-        self.home.active_doc_name = title;
+        self.home.active_doc_name = final_title;
         ctx.request_repaint();
         true
     }
@@ -556,7 +619,19 @@ impl OfficeBreakPcSuite {
         bytes: Vec<u8>,
         ctx: &egui::Context,
     ) {
+        // If already open in a tab, switch straight to it
+        if let Some(existing_idx) = self.tabs.iter().position(|t| t.name_matches(&name, kind)) {
+            self.active_tab_idx = Some(existing_idx);
+            self.show_home = false;
+            return;
+        }
+        if !bytes.is_empty() {
+            self.home.upsert_library_doc(&name, kind, "General", &bytes);
+        }
         if !self.open_new_tab(kind, name.clone(), None, false, ctx) {
+            return;
+        }
+        if bytes.is_empty() {
             return;
         }
         if let Some(tab) = self.active_tab_mut() {
@@ -676,6 +751,9 @@ impl OfficeBreakPcSuite {
                 NativeBridgeEvent::BackPressed => {
                     self.handle_back_pressed();
                 }
+                NativeBridgeEvent::SystemThemeChanged(_) => {
+                    self.apply_themes_to_all_tabs(ctx);
+                }
                 NativeBridgeEvent::SwitchApp(hint) => {
                     let kind = match hint {
                         APP_ECLIPSE_BREAK => SuiteKind::EclipseBreak,
@@ -745,6 +823,9 @@ impl OfficeBreakPcSuite {
     fn handle_home_action(&mut self, action: HomeAction, ctx: &egui::Context) {
         match action {
             HomeAction::None => {}
+            HomeAction::ThemesChanged => {
+                self.apply_themes_to_all_tabs(ctx);
+            }
             HomeAction::LaunchTemplate {
                 kind,
                 param,
