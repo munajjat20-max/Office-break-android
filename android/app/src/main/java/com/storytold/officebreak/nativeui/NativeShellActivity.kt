@@ -18,6 +18,8 @@ import com.storytold.officebreak.nativeui.theme.OfficeBreakMoltenTheme
 import com.storytold.officebreak.nativeui.ui.HomeScreen
 import com.storytold.officebreak.nativeui.ui.LegacyEditorScreen
 import com.storytold.officebreak.nativeui.ui.NativeDocEditorScreen
+import com.storytold.officebreak.nativeui.ui.NativeSheetEditorScreen
+import com.storytold.officebreak.nativeui.ui.NativeSlideEditorScreen
 import com.storytold.officebreak.nativeui.ui.SettingsScreen
 import com.storytold.officebreak.nativeui.viewmodel.HomeViewModel
 
@@ -39,6 +41,12 @@ class NativeShellActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val uiState by homeVm.uiState.collectAsState()
 
+                fun routeForDocument(doc: DocumentRecord): String = when (doc.module) {
+                    AppModule.DOC_BREAK -> "native_doc/${doc.id}"
+                    AppModule.ECLIPSE_BREAK -> "native_sheet/${doc.id}"
+                    AppModule.SLIDE_BREAK -> "native_slide/${doc.id}"
+                }
+
                 NavHost(navController = navController, startDestination = "home") {
                     composable("home") {
                         HomeScreen(
@@ -50,19 +58,13 @@ class NativeShellActivity : ComponentActivity() {
                             onImportClick = { openDocLauncher.launch(arrayOf("*/*")) },
                             onCreateDocument = { mod, title ->
                                 val created = homeVm.createNew(mod, title)
-                                if (mod == AppModule.DOC_BREAK) {
-                                    navController.navigate("native_doc/${created.id}")
-                                } else {
-                                    navController.navigate("editor/${mod.name}")
-                                }
+                                navController.navigate(routeForDocument(created))
                             },
                             onOpenDocument = { doc ->
-                                if (doc.module == AppModule.DOC_BREAK) {
-                                    navController.navigate("native_doc/${doc.id}")
-                                } else {
-                                    navController.navigate("editor/${doc.module.name}")
-                                }
+                                navController.navigate(routeForDocument(doc))
                             },
+                            onRenameDocument = { id, newName -> homeVm.renameDocument(id, newName) },
+                            onSetTag = homeVm::setTag,
                             onTogglePin = homeVm::togglePinned,
                             onRequestDelete = homeVm::requestDelete,
                             onCancelDelete = homeVm::cancelDelete,
@@ -87,9 +89,29 @@ class NativeShellActivity : ComponentActivity() {
                             document = doc,
                             darkTheme = uiState.settings.docTheme == AppThemeMode.DARK,
                             onBack = { navController.popBackStack() },
-                            onOpenWebViewFallback = {
-                                navController.navigate("editor/${AppModule.DOC_BREAK.name}")
-                            }
+                            onOpenWebViewFallback = { navController.navigate("editor/${AppModule.DOC_BREAK.name}") }
+                        )
+                    }
+                    composable("native_sheet/{docId}") { backStackEntry ->
+                        val docId = backStackEntry.arguments?.getString("docId") ?: ""
+                        val doc = uiState.documents.firstOrNull { it.id == docId }
+                            ?: DocumentRecord(id = docId.ifBlank { "temp" }, name = "Spreadsheet.xlsx", module = AppModule.ECLIPSE_BREAK)
+                        NativeSheetEditorScreen(
+                            document = doc,
+                            darkTheme = uiState.settings.eclipseTheme == AppThemeMode.DARK,
+                            onBack = { navController.popBackStack() },
+                            onOpenWebViewFallback = { navController.navigate("editor/${AppModule.ECLIPSE_BREAK.name}") }
+                        )
+                    }
+                    composable("native_slide/{docId}") { backStackEntry ->
+                        val docId = backStackEntry.arguments?.getString("docId") ?: ""
+                        val doc = uiState.documents.firstOrNull { it.id == docId }
+                            ?: DocumentRecord(id = docId.ifBlank { "temp" }, name = "Presentation.pptx", module = AppModule.SLIDE_BREAK)
+                        NativeSlideEditorScreen(
+                            document = doc,
+                            darkTheme = uiState.settings.slideTheme == AppThemeMode.DARK,
+                            onBack = { navController.popBackStack() },
+                            onOpenWebViewFallback = { navController.navigate("editor/${AppModule.SLIDE_BREAK.name}") }
                         )
                     }
                     composable("editor/{module}") { backStackEntry ->

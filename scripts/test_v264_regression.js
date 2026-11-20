@@ -435,7 +435,7 @@ function createDocBreakEditorHarness() {
 
 test("B1. Static verification: docbreak-engine.html fixes IME empty-string composition, Delete key, and beforeinput forward/word delete", () => {
   assert(docbreakHtml.includes("function executeEditorDeleteAction(direction, opts)"), "Unified delete executor must exist");
-  assert(docbreakHtml.includes("const keyTarget = efInput || canvas;"), "dispatchSyntheticKey must target efInput");
+  assert(docbreakHtml.includes("const keyTarget = canvas;"), "dispatchSyntheticKey must target canvas");
   assert(docbreakHtml.includes("api.execute(cmdName)"), "Doc Break delete must invoke WordCraft text.backspace/text.delete API");
   assert(docbreakHtml.includes("if (isImeComposing && typeof eData === 'string')"), "getEffectiveImeValue must accept empty string eData === ''");
   assert(docbreakHtml.includes("inputType === 'deleteContentForward' || inputType === 'deleteWordForward'"), "Forward delete beforeinput/input must be handled");

@@ -30,6 +30,8 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MoltenTokens.BgObsidian)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -68,7 +70,9 @@ fun SettingsScreen(
         HorizontalDivider(color = MoltenTokens.Border)
         Text("Active Office Suite Modules — Office Break v2.6.6", color = MoltenTokens.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
         Text(
-            "• Doc Break v2.6.6 (WordCraft 0.18.1)\n• Eclipse Break v2.6.6 (GridCraft 0.19.1)\n• Slide Break v2.6.6 (DeckCraft 0.18.1)",
+            "• Doc Break v2.6.6 (Native Rust OOXML + WordCraft Fallback)\n" +
+                "• Eclipse Break v2.6.6 (Native Rust XLSX + GridCraft Fallback)\n" +
+                "• Slide Break v2.6.6 (Native Rust PPTX + DeckCraft Fallback)",
             color = MoltenTokens.TextMuted,
             fontSize = 12.5.sp
         )

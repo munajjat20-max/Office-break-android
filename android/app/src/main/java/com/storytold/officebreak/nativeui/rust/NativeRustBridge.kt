@@ -39,6 +39,45 @@ data class NativeParseResult(
     val error: String? = null
 )
 
+data class NativeSheetModel(
+    val title: String,
+    val sheetName: String = "Sheet1",
+    val rows: List<List<String>>
+)
+
+data class NativeSheetStats(
+    val rowCount: Int = 0,
+    val colCount: Int = 0,
+    val nonEmptyCells: Int = 0
+)
+
+data class NativeXlsxParseResult(
+    val ok: Boolean,
+    val parseMs: Double,
+    val sheet: NativeSheetModel,
+    val stats: NativeSheetStats,
+    val error: String? = null
+)
+
+data class NativeSlide(
+    val id: String,
+    val title: String,
+    val body: String
+)
+
+data class NativeDeckModel(
+    val title: String,
+    val slides: List<NativeSlide>
+)
+
+data class NativePptxParseResult(
+    val ok: Boolean,
+    val parseMs: Double,
+    val deck: NativeDeckModel,
+    val slideCount: Int,
+    val error: String? = null
+)
+
 object NativeRustBridge {
     private var loaded = false
     private var initError: String? = null
@@ -65,6 +104,18 @@ object NativeRustBridge {
     @JvmStatic
     private external fun nativeComputeStats(docJson: String): String
 
+    @JvmStatic
+    private external fun nativeParseXlsx(bytes: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeBuildXlsx(sheetJson: String): ByteArray
+
+    @JvmStatic
+    private external fun nativeParsePptx(bytes: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeBuildPptx(deckJson: String): ByteArray
+
     fun isLoaded(): Boolean = loaded
 
     fun getEngineInfo(): NativeEngineInfo {
@@ -84,7 +135,7 @@ object NativeRustBridge {
                 loaded = true,
                 engine = obj.optString("engine", "officebreak_native"),
                 version = obj.optString("version", "2.6.6"),
-                backend = obj.optString("backend", "rust-ooxml-poc"),
+                backend = obj.optString("backend", "rust-ooxml-suite"),
                 arch = obj.optString("arch", "unknown")
             )
         } catch (e: Exception) {
@@ -94,17 +145,8 @@ object NativeRustBridge {
 
     fun parseDocx(bytes: ByteArray, fallbackTitle: String = "Document.docx"): NativeParseResult {
         if (!loaded) {
-            val fallbackDoc = NativeDocModel(
-                title = fallbackTitle,
-                paragraphs = listOf(NativeParagraph("p_0", "Body", ""))
-            )
-            return NativeParseResult(
-                ok = false,
-                parseMs = 0.0,
-                doc = fallbackDoc,
-                stats = NativeDocStats(1, 0, 0),
-                error = "Rust native library not loaded: ${initError ?: "unknown"}"
-            )
+            val fallbackDoc = NativeDocModel(fallbackTitle, listOf(NativeParagraph("p_0", "Body", "")))
+            return NativeParseResult(false, 0.0, fallbackDoc, NativeDocStats(1, 0, 0), "Rust native library not loaded: ${initError ?: "unknown"}")
         }
         return try {
             val root = JSONObject(nativeParseDocx(bytes))
@@ -131,22 +173,14 @@ object NativeRustBridge {
                     }
                 }
             }
-            if (paras.isEmpty()) {
-                paras.add(NativeParagraph("p_0", "Body", ""))
-            }
+            if (paras.isEmpty()) paras.add(NativeParagraph("p_0", "Body", ""))
             val statsObj = root.optJSONObject("stats")
             val stats = NativeDocStats(
                 paragraphs = statsObj?.optInt("paragraphs", paras.size) ?: paras.size,
                 words = statsObj?.optInt("words", 0) ?: 0,
                 chars = statsObj?.optInt("chars", 0) ?: 0
             )
-            NativeParseResult(
-                ok = ok,
-                parseMs = parseMs,
-                doc = NativeDocModel(fallbackTitle, paras),
-                stats = stats,
-                error = err
-            )
+            NativeParseResult(ok, parseMs, NativeDocModel(fallbackTitle, paras), stats, err)
         } catch (e: Exception) {
             val fallbackDoc = NativeDocModel(fallbackTitle, listOf(NativeParagraph("p_0", "Body", "")))
             NativeParseResult(false, 0.0, fallbackDoc, NativeDocStats(1, 0, 0), e.message)
@@ -179,6 +213,117 @@ object NativeRustBridge {
             )
         } catch (_: Exception) {
             NativeDocStats(doc.paragraphs.size, 0, 0)
+        }
+    }
+
+    fun parseXlsx(bytes: ByteArray, fallbackTitle: String = "Spreadsheet.xlsx"): NativeXlsxParseResult {
+        val emptyGrid = List(16) { List(8) { "" } }
+        if (!loaded) {
+            return NativeXlsxParseResult(
+                false, 0.0, NativeSheetModel(fallbackTitle, "Sheet1", emptyGrid),
+                NativeSheetStats(16, 8, 0), "Rust native library not loaded"
+            )
+        }
+        return try {
+            val root = JSONObject(nativeParseXlsx(bytes))
+            val ok = root.optBoolean("ok", false)
+            val parseMs = root.optDouble("parse_ms", 0.0)
+            val err = root.optString("error", "").takeIf { it.isNotBlank() }
+            val sheetObj = root.optJSONObject("sheet")
+            val sheetName = sheetObj?.optString("sheet_name", "Sheet1") ?: "Sheet1"
+            val rowsArr = sheetObj?.optJSONArray("rows")
+            val parsedRows = mutableListOf<List<String>>()
+            if (rowsArr != null) {
+                for (r in 0 until rowsArr.length()) {
+                    val rowArr = rowsArr.optJSONArray(r) ?: continue
+                    val rowList = mutableListOf<String>()
+                    for (c in 0 until rowArr.length()) {
+                        rowList.add(rowArr.optString(c, ""))
+                    }
+                    parsedRows.add(rowList)
+                }
+            }
+            val finalRows = if (parsedRows.isEmpty()) emptyGrid else parsedRows
+            val statsObj = root.optJSONObject("stats")
+            val stats = NativeSheetStats(
+                rowCount = statsObj?.optInt("row_count", finalRows.size) ?: finalRows.size,
+                colCount = statsObj?.optInt("col_count", finalRows.firstOrNull()?.size ?: 0) ?: 0,
+                nonEmptyCells = statsObj?.optInt("non_empty_cells", 0) ?: 0
+            )
+            NativeXlsxParseResult(ok, parseMs, NativeSheetModel(fallbackTitle, sheetName, finalRows), stats, err)
+        } catch (e: Exception) {
+            NativeXlsxParseResult(false, 0.0, NativeSheetModel(fallbackTitle, "Sheet1", emptyGrid), NativeSheetStats(16, 8, 0), e.message)
+        }
+    }
+
+    fun buildXlsx(sheet: NativeSheetModel): ByteArray {
+        if (!loaded) return ByteArray(0)
+        return try {
+            val root = JSONObject()
+            root.put("title", sheet.title)
+            root.put("sheet_name", sheet.sheetName)
+            val rowsArr = JSONArray()
+            sheet.rows.forEach { row ->
+                val rArr = JSONArray()
+                row.forEach { cell -> rArr.put(cell) }
+                rowsArr.put(rArr)
+            }
+            root.put("rows", rowsArr)
+            nativeBuildXlsx(root.toString())
+        } catch (_: Exception) {
+            ByteArray(0)
+        }
+    }
+
+    fun parsePptx(bytes: ByteArray, fallbackTitle: String = "Presentation.pptx"): NativePptxParseResult {
+        val fallbackSlides = listOf(NativeSlide("s_1", "Slide 1", "• First point\n• Second point"))
+        if (!loaded) {
+            return NativePptxParseResult(false, 0.0, NativeDeckModel(fallbackTitle, fallbackSlides), 1, "Rust native library not loaded")
+        }
+        return try {
+            val root = JSONObject(nativeParsePptx(bytes))
+            val ok = root.optBoolean("ok", false)
+            val parseMs = root.optDouble("parse_ms", 0.0)
+            val err = root.optString("error", "").takeIf { it.isNotBlank() }
+            val deckObj = root.optJSONObject("deck")
+            val slidesArr = deckObj?.optJSONArray("slides")
+            val slides = mutableListOf<NativeSlide>()
+            if (slidesArr != null) {
+                for (i in 0 until slidesArr.length()) {
+                    val s = slidesArr.optJSONObject(i) ?: continue
+                    slides.add(
+                        NativeSlide(
+                            id = s.optString("id", "s_${i + 1}"),
+                            title = s.optString("title", "Slide ${i + 1}"),
+                            body = s.optString("body", "")
+                        )
+                    )
+                }
+            }
+            val finalSlides = if (slides.isEmpty()) fallbackSlides else slides
+            NativePptxParseResult(ok, parseMs, NativeDeckModel(fallbackTitle, finalSlides), finalSlides.size, err)
+        } catch (e: Exception) {
+            NativePptxParseResult(false, 0.0, NativeDeckModel(fallbackTitle, fallbackSlides), 1, e.message)
+        }
+    }
+
+    fun buildPptx(deck: NativeDeckModel): ByteArray {
+        if (!loaded) return ByteArray(0)
+        return try {
+            val root = JSONObject()
+            root.put("title", deck.title)
+            val arr = JSONArray()
+            deck.slides.forEach { s ->
+                val obj = JSONObject()
+                obj.put("id", s.id)
+                obj.put("title", s.title)
+                obj.put("body", s.body)
+                arr.put(obj)
+            }
+            root.put("slides", arr)
+            nativeBuildPptx(root.toString())
+        } catch (_: Exception) {
+            ByteArray(0)
         }
     }
 

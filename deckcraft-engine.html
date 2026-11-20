@@ -845,15 +845,14 @@
           bubbles: true,
           cancelable: true
         };
-        const efInput = ensureEframeFocused();
-        const keyTarget = efInput || canvas;
+        ensureEframeFocused();
+        const keyTarget = canvas;
         if (opts.ctrlKey) {
           const ctrlDown = new KeyboardEvent('keydown', {
             key: 'Control', code: 'ControlLeft', keyCode: 17, which: 17,
             ctrlKey: true, shiftKey: !!opts.shiftKey, altKey: !!opts.altKey, metaKey: !!opts.metaKey, bubbles: true, cancelable: true
           });
           keyTarget.dispatchEvent(ctrlDown);
-          if (keyTarget !== canvas) canvas.dispatchEvent(ctrlDown);
         }
         try {
           keyTarget.dispatchEvent(new KeyboardEvent('keydown', downInit));
@@ -1176,6 +1175,7 @@
           e.preventDefault();
           resetImeBridgeToSentinel();
           hasUncommittedCellEdit = false;
+          window.__obLastEnterAt = performance.now();
           dispatchSyntheticKey('Enter', 'Enter', 13, {
             ctrlKey: e.ctrlKey,
             shiftKey: e.shiftKey,
@@ -1290,8 +1290,11 @@
         if (inputType === 'insertLineBreak' || inputType === 'insertParagraph') {
           resetImeBridgeToSentinel();
           hasUncommittedCellEdit = false;
-          dispatchSyntheticKey('Enter', 'Enter', 13);
-          scheduleAutoSave();
+          if (!window.__obLastEnterAt || (performance.now() - window.__obLastEnterAt) >= 40) {
+            window.__obLastEnterAt = performance.now();
+            dispatchSyntheticKey('Enter', 'Enter', 13);
+            scheduleAutoSave();
+          }
           return;
         }
         if (nativeSelectionModeActive) {

@@ -107,6 +107,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun createNew(module: AppModule, title: String = "Document"): DocumentRecord =
         docRepo.createDocument(title, module)
 
+    fun renameDocument(id: String, newName: String): Result<DocumentRecord> =
+        docRepo.renameDocument(id, newName)
+
     fun togglePinned(id: String) = docRepo.togglePinned(id)
     fun setTag(id: String, tag: String) = docRepo.setTag(id, tag)
     fun requestDelete(doc: DocumentRecord) { _pendingDelete.value = doc }
