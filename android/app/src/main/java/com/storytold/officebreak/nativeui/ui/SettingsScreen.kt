@@ -68,11 +68,11 @@ fun SettingsScreen(
         }
 
         HorizontalDivider(color = MoltenTokens.Border)
-        Text("Active Office Suite Modules — Office Break v2.6.6", color = MoltenTokens.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+        Text("Native Rust Engines — Office Break v2.6.6", color = MoltenTokens.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
         Text(
-            "• Doc Break v2.6.6 (Native Rust OOXML + WordCraft Fallback)\n" +
-                "• Eclipse Break v2.6.6 (Native Rust XLSX + GridCraft Fallback)\n" +
-                "• Slide Break v2.6.6 (Native Rust PPTX + DeckCraft Fallback)",
+            "• Doc Break: Native Rust WordCraft v0.18.1 + vello_cpu\n" +
+                "• Eclipse Break: Native Rust GridCraft v0.19.1 (500+ formulas)\n" +
+                "• Slide Break: Native Rust DeckCraft v0.18.1 + vello_cpu",
             color = MoltenTokens.TextMuted,
             fontSize = 12.5.sp
         )

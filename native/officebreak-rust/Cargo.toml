@@ -3,7 +3,7 @@ name = "officebreak_native"
 version = "2.6.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Phase 4B-2 Native Rust Engine Bridge (Upstream GridCraft v0.19.1 + WordCraft v0.18.1 + OOXML PPTX) for Office Break Android"
+description = "Phase 4B-3 Full Native Rust Office Suite Engine (WordCraft v0.18.1 + GridCraft v0.19.1 + DeckCraft v0.18.1) for Office Break Android"
 
 [lib]
 name = "officebreak_native"
@@ -13,14 +13,15 @@ crate-type = ["cdylib"]
 jni = "0.21"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
-quick-xml = "0.37"
 gridcraft-engine = { path = "../upstream/gridcraft/crates/engine" }
 gridcraft-core = { path = "../upstream/gridcraft/crates/core" }
 gridcraft-model = { path = "../upstream/gridcraft/crates/model" }
 wordcraft-engine = { path = "../upstream/wordcraft/crates/engine" }
 wordcraft-doc = { path = "../upstream/wordcraft/crates/doc" }
 wordcraft-render = { path = "../upstream/wordcraft/crates/render" }
+deckcraft-engine = { path = "../upstream/deckcraft/crates/engine" }
+deckcraft-pptx = { path = "../upstream/deckcraft/crates/pptx" }
+deckcraft-pdf = { path = "../upstream/deckcraft/crates/pdf" }
 
 [patch.crates-io]
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }

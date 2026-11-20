@@ -1,6 +1,5 @@
 package com.storytold.officebreak.nativeui.rust
 
-import org.json.JSONArray
 import org.json.JSONObject
 
 data class NativeEngineInfo(
@@ -48,22 +47,12 @@ data class GridSnapshot(
     val error: String? = null
 )
 
-data class NativeSlide(
-    val id: String,
-    val title: String,
-    val body: String
-)
-
-data class NativeDeckModel(
-    val title: String,
-    val slides: List<NativeSlide>
-)
-
-data class NativePptxParseResult(
+data class DeckSnapshot(
     val ok: Boolean,
+    val engine: String,
     val parseMs: Double,
-    val deck: NativeDeckModel,
     val slideCount: Int,
+    val activeSlide: Int,
     val error: String? = null
 )
 
@@ -106,10 +95,16 @@ object NativeRustBridge {
     private external fun nativeGcSave(name: String): ByteArray
 
     @JvmStatic
-    private external fun nativeParsePptx(bytes: ByteArray): String
+    private external fun nativeDcOpen(name: String, bytes: ByteArray): String
 
     @JvmStatic
-    private external fun nativeBuildPptx(deckJson: String): ByteArray
+    private external fun nativeDcExecute(cmd: String, paramsJson: String): String
+
+    @JvmStatic
+    private external fun nativeDcRenderSlidePng(slideIndex: Int, targetWidth: Float): ByteArray
+
+    @JvmStatic
+    private external fun nativeDcSave(name: String): ByteArray
 
     fun isLoaded(): Boolean = loaded
 
@@ -123,13 +118,15 @@ object NativeRustBridge {
                 loaded = true,
                 engine = obj.optString("engine", "officebreak_native"),
                 version = obj.optString("version", "2.6.6"),
-                backend = obj.optString("backend", "wordcraft-0.18.1+gridcraft-0.19.1"),
+                backend = obj.optString("backend", "wordcraft+gridcraft+deckcraft"),
                 arch = obj.optString("arch", "unknown")
             )
         } catch (e: Exception) {
             NativeEngineInfo(false, "error", "2.6.6", "error", "unknown", e.message)
         }
     }
+
+    // --- WordCraft ---
 
     fun wcOpen(name: String, bytes: ByteArray): WordSnapshot {
         if (!loaded) {
@@ -182,6 +179,8 @@ object NativeRustBridge {
             WordSnapshot(false, "wordcraft-0.18.1", 0.0, 1, 0, 0, false, false, "", e.message)
         }
     }
+
+    // --- GridCraft ---
 
     fun gcOpen(name: String, bytes: ByteArray): GridSnapshot {
         if (!loaded) {
@@ -255,55 +254,53 @@ object NativeRustBridge {
         }
     }
 
-    fun parsePptx(bytes: ByteArray, fallbackTitle: String = "Presentation.pptx"): NativePptxParseResult {
-        val fallbackSlides = listOf(NativeSlide("s_1", "Slide 1", "• First point\n• Second point"))
+    // --- DeckCraft ---
+
+    fun dcOpen(name: String, bytes: ByteArray): DeckSnapshot {
         if (!loaded) {
-            return NativePptxParseResult(false, 0.0, NativeDeckModel(fallbackTitle, fallbackSlides), 1, "Rust native library not loaded")
+            return DeckSnapshot(false, "unavailable", 0.0, 1, 0, "Rust library not loaded")
         }
+        return parseDeckSnapshot(nativeDcOpen(name, bytes))
+    }
+
+    fun dcExecute(cmd: String, params: JSONObject = JSONObject()): DeckSnapshot {
+        if (!loaded) {
+            return DeckSnapshot(false, "unavailable", 0.0, 1, 0, "Rust library not loaded")
+        }
+        return parseDeckSnapshot(nativeDcExecute(cmd, params.toString()))
+    }
+
+    fun dcRenderSlidePng(slideIndex: Int, targetWidth: Float = 1280f): ByteArray {
+        if (!loaded) return ByteArray(0)
         return try {
-            val root = JSONObject(nativeParsePptx(bytes))
-            val ok = root.optBoolean("ok", false)
-            val parseMs = root.optDouble("parse_ms", 0.0)
-            val err = root.optString("error", "").takeIf { it.isNotBlank() }
-            val deckObj = root.optJSONObject("deck")
-            val slidesArr = deckObj?.optJSONArray("slides")
-            val slides = mutableListOf<NativeSlide>()
-            if (slidesArr != null) {
-                for (i in 0 until slidesArr.length()) {
-                    val s = slidesArr.optJSONObject(i) ?: continue
-                    slides.add(
-                        NativeSlide(
-                            id = s.optString("id", "s_${i + 1}"),
-                            title = s.optString("title", "Slide ${i + 1}"),
-                            body = s.optString("body", "")
-                        )
-                    )
-                }
-            }
-            val finalSlides = if (slides.isEmpty()) fallbackSlides else slides
-            NativePptxParseResult(ok, parseMs, NativeDeckModel(fallbackTitle, finalSlides), finalSlides.size, err)
-        } catch (e: Exception) {
-            NativePptxParseResult(false, 0.0, NativeDeckModel(fallbackTitle, fallbackSlides), 1, e.message)
+            nativeDcRenderSlidePng(slideIndex, targetWidth)
+        } catch (_: Exception) {
+            ByteArray(0)
         }
     }
 
-    fun buildPptx(deck: NativeDeckModel): ByteArray {
+    fun dcSave(name: String): ByteArray {
         if (!loaded) return ByteArray(0)
         return try {
-            val root = JSONObject()
-            root.put("title", deck.title)
-            val arr = JSONArray()
-            deck.slides.forEach { s ->
-                val obj = JSONObject()
-                obj.put("id", s.id)
-                obj.put("title", s.title)
-                obj.put("body", s.body)
-                arr.put(obj)
-            }
-            root.put("slides", arr)
-            nativeBuildPptx(root.toString())
+            nativeDcSave(name)
         } catch (_: Exception) {
             ByteArray(0)
+        }
+    }
+
+    private fun parseDeckSnapshot(rawJson: String): DeckSnapshot {
+        return try {
+            val root = JSONObject(rawJson)
+            DeckSnapshot(
+                ok = root.optBoolean("ok", false),
+                engine = root.optString("engine", "deckcraft-0.18.1"),
+                parseMs = root.optDouble("parse_ms", 0.0),
+                slideCount = root.optInt("slide_count", 1).coerceAtLeast(1),
+                activeSlide = root.optInt("active_slide", 0).coerceAtLeast(0),
+                error = root.optString("error", "").takeIf { it.isNotBlank() }
+            )
+        } catch (e: Exception) {
+            DeckSnapshot(false, "deckcraft-0.18.1", 0.0, 1, 0, e.message)
         }
     }
 }

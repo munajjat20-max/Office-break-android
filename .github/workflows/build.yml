@@ -19,27 +19,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout Upstream GridCraft v0.19.1 & WordCraft v0.18.1 Engines
+      - name: Checkout Upstream ArtCraft Rust Engines (WordCraft, GridCraft, DeckCraft)
         working-directory: .
         run: |
           mkdir -p native/upstream
-          rm -rf native/upstream/gridcraft native/upstream/wordcraft
+          rm -rf native/upstream/gridcraft native/upstream/wordcraft native/upstream/deckcraft
           git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
           git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
+          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/deckcraft.git native/upstream/deckcraft
 
       - name: Set up Rust Toolchain (Android Targets)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+      - name: Cache Rust Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/officebreak-rust
 
-      - name: Build Native Rust JNI Engine (libofficebreak_native.so)
+      - name: Install cargo-ndk
+        run: which cargo-ndk || cargo install cargo-ndk --locked
+
+      - name: Build Native Rust JNI Engine (All 3 ABIs)
         working-directory: native/officebreak-rust
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          echo "Using ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../../android/app/src/main/jniLibs build --release
           ls -lh ../../android/app/src/main/jniLibs/*/libofficebreak_native.so
 
@@ -101,7 +106,7 @@ jobs:
           path: OfficeBreak-v2_6_6.apk
 
   debug:
-    name: Assemble Debug APK
+    name: Assemble Debug APK (Fast ARM64)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -110,29 +115,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout Upstream GridCraft v0.19.1 & WordCraft v0.18.1 Engines
+      - name: Checkout Upstream ArtCraft Rust Engines (WordCraft, GridCraft, DeckCraft)
         working-directory: .
         run: |
           mkdir -p native/upstream
-          rm -rf native/upstream/gridcraft native/upstream/wordcraft
+          rm -rf native/upstream/gridcraft native/upstream/wordcraft native/upstream/deckcraft
           git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
           git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
+          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/deckcraft.git native/upstream/deckcraft
 
-      - name: Set up Rust Toolchain (Android Targets)
+      - name: Set up Rust Toolchain (ARM64 Fast Debug)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android
+
+      - name: Cache Rust Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/officebreak-rust
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        run: which cargo-ndk || cargo install cargo-ndk --locked
 
-      - name: Build Native Rust JNI Engine (libofficebreak_native.so)
+      - name: Build Native Rust JNI Engine (arm64-v8a)
         working-directory: native/officebreak-rust
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          echo "Using ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../../android/app/src/main/jniLibs build --release
-          ls -lh ../../android/app/src/main/jniLibs/*/libofficebreak_native.so
+          cargo ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release
+          ls -lh ../../android/app/src/main/jniLibs/arm64-v8a/libofficebreak_native.so
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
