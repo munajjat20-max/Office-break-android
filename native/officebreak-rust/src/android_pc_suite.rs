@@ -26,7 +26,7 @@ use wordcraft_ui_egui::{
 use crate::android_saf_bridge::{
     self, NativeBridgeEvent, APP_DOC_BREAK, APP_ECLIPSE_BREAK, APP_SLIDE_BREAK,
 };
-use crate::unified_home::{HomeAction, SuiteKind, UnifiedHomeState};
+use crate::unified_home::{HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
@@ -507,11 +507,7 @@ impl OfficeBreakPcSuite {
                 }
                 ctx.request_repaint();
             }
-            HomeAction::OpenLibraryDoc { doc, bytes } | HomeAction::RestoreRecovery { kind: _, name: _, bytes, .. } => {
-                // Both carry (name, bytes) — for RestoreRecovery we derive kind from extension
-                let _ = doc;
-                let _ = bytes;
-            }
+            HomeAction::OpenLibraryDoc { .. } | HomeAction::RestoreRecovery { .. } => {}
             HomeAction::ImportFromSaf => {
                 android_saf_bridge::launch_open_picker(-1, "document", 0);
             }
@@ -785,7 +781,7 @@ impl eframe::App for OfficeBreakPcSuite {
                         } else {
                             self.active.to_kind()
                         };
-                        self.home.section = unified_home::HomeSection::ExportPrint;
+                        self.home.section = HomeSection::ExportPrint;
                         self.active = ActiveTab::Home;
                     }
                     if h.button(RichText::new("A-").color(btn_color)).clicked() {
