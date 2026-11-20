@@ -19,6 +19,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout Upstream GridCraft v0.19.1 Engine
+        working-directory: .
+        run: |
+          mkdir -p native/upstream
+          rm -rf native/upstream/gridcraft
+          git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
+
       - name: Set up Rust Toolchain (Android Targets)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -101,6 +108,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Checkout Upstream GridCraft v0.19.1 Engine
+        working-directory: .
+        run: |
+          mkdir -p native/upstream
+          rm -rf native/upstream/gridcraft
+          git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
 
       - name: Set up Rust Toolchain (Android Targets)
         uses: dtolnay/rust-toolchain@stable

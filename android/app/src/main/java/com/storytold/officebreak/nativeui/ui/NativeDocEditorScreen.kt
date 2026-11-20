@@ -146,7 +146,9 @@ fun NativeDocEditorScreen(
                         )
                     ) {
                         Text(
-                            text = if (engineInfo.loaded) "NATIVE RUST • ${engineInfo.arch}" else "FALLBACK MODE",
+                            text = if (engineInfo.loaded) "RUST • ${engineInfo.arch}" else "FALLBACK",
+                            maxLines = 1,
+                            softWrap = false,
                             color = if (engineInfo.loaded) Color(0xFF6EE7B7) else Color(0xFFFCD34D),
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,

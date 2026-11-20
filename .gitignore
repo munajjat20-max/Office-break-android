@@ -20,3 +20,6 @@ node_modules/
 # Synced web assets target (populated from repo root by Gradle syncWebAssets)
 android/app/src/main/assets/public/
 android/app/src/main/assets/index.html
+native/upstream/
+native/officebreak-rust/target/
+android/app/src/main/jniLibs/

@@ -1,8 +1,10 @@
 mod docx;
+mod gridcraft_bridge;
 mod pptx;
 mod xlsx;
 
 use docx::{compute_stats, parse_docx_bytes, write_docx_bytes, DocStats, NativeDocModel};
+use gridcraft_bridge::{gc_execute, gc_open, gc_save};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jbyteArray, jstring};
 use jni::JNIEnv;
@@ -62,11 +64,70 @@ pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBr
     let info = EngineInfo {
         engine: "officebreak_native",
         version: "2.6.6",
-        backend: "rust-ooxml-suite",
+        backend: "gridcraft-0.19.1+ooxml",
         arch: std::env::consts::ARCH,
     };
     let json = serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_string());
     to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeGcOpen<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    name: JString<'local>,
+    input: JByteArray<'local>,
+) -> jstring {
+    let file_name: String = env
+        .get_string(&name)
+        .map(|s| s.into())
+        .unwrap_or_else(|_| "Spreadsheet.xlsx".to_string());
+    let bytes = env.convert_byte_array(&input).unwrap_or_default();
+    let snap = gc_open(&file_name, &bytes);
+    let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{\"ok\":false}".to_string());
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeGcExecute<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    cmd: JString<'local>,
+    params_json: JString<'local>,
+) -> jstring {
+    let cmd_str: String = env
+        .get_string(&cmd)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let params_str: String = env
+        .get_string(&params_json)
+        .map(|s| s.into())
+        .unwrap_or_else(|_| "{}".to_string());
+    let snap = gc_execute(&cmd_str, &params_str);
+    let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{\"ok\":false}".to_string());
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_nativeui_rust_NativeRustBridge_nativeGcSave<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    name: JString<'local>,
+) -> jbyteArray {
+    let file_name: String = env
+        .get_string(&name)
+        .map(|s| s.into())
+        .unwrap_or_else(|_| "Spreadsheet.xlsx".to_string());
+    let bytes = gc_save(&file_name).unwrap_or_default();
+    env.byte_array_from_slice(&bytes)
+        .map(|a| a.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]

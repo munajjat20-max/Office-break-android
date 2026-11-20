@@ -39,23 +39,26 @@ data class NativeParseResult(
     val error: String? = null
 )
 
-data class NativeSheetModel(
-    val title: String,
-    val sheetName: String = "Sheet1",
-    val rows: List<List<String>>
+data class GridCellData(
+    val row: Int,
+    val col: Int,
+    val display: String,
+    val edit: String,
+    val bold: Boolean = false,
+    val italic: Boolean = false
 )
 
-data class NativeSheetStats(
-    val rowCount: Int = 0,
-    val colCount: Int = 0,
-    val nonEmptyCells: Int = 0
-)
-
-data class NativeXlsxParseResult(
+data class GridSnapshot(
     val ok: Boolean,
+    val engine: String,
     val parseMs: Double,
-    val sheet: NativeSheetModel,
-    val stats: NativeSheetStats,
+    val sheetNames: List<String>,
+    val activeSheet: Int,
+    val rowCount: Int,
+    val colCount: Int,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+    val cells: Map<Pair<Int, Int>, GridCellData>,
     val error: String? = null
 )
 
@@ -96,6 +99,15 @@ object NativeRustBridge {
     private external fun nativeGetEngineInfo(): String
 
     @JvmStatic
+    private external fun nativeGcOpen(name: String, bytes: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeGcExecute(cmd: String, paramsJson: String): String
+
+    @JvmStatic
+    private external fun nativeGcSave(name: String): ByteArray
+
+    @JvmStatic
     private external fun nativeParseDocx(bytes: ByteArray): String
 
     @JvmStatic
@@ -103,12 +115,6 @@ object NativeRustBridge {
 
     @JvmStatic
     private external fun nativeComputeStats(docJson: String): String
-
-    @JvmStatic
-    private external fun nativeParseXlsx(bytes: ByteArray): String
-
-    @JvmStatic
-    private external fun nativeBuildXlsx(sheetJson: String): ByteArray
 
     @JvmStatic
     private external fun nativeParsePptx(bytes: ByteArray): String
@@ -120,14 +126,7 @@ object NativeRustBridge {
 
     fun getEngineInfo(): NativeEngineInfo {
         if (!loaded) {
-            return NativeEngineInfo(
-                loaded = false,
-                engine = "unavailable",
-                version = "2.6.6",
-                backend = "kotlin-fallback",
-                arch = "none",
-                error = initError
-            )
+            return NativeEngineInfo(false, "unavailable", "2.6.6", "kotlin-fallback", "none", initError)
         }
         return try {
             val obj = JSONObject(nativeGetEngineInfo())
@@ -135,7 +134,7 @@ object NativeRustBridge {
                 loaded = true,
                 engine = obj.optString("engine", "officebreak_native"),
                 version = obj.optString("version", "2.6.6"),
-                backend = obj.optString("backend", "rust-ooxml-suite"),
+                backend = obj.optString("backend", "gridcraft-0.19.1+ooxml"),
                 arch = obj.optString("arch", "unknown")
             )
         } catch (e: Exception) {
@@ -143,17 +142,88 @@ object NativeRustBridge {
         }
     }
 
+    fun gcOpen(name: String, bytes: ByteArray): GridSnapshot {
+        if (!loaded) {
+            return GridSnapshot(false, "unavailable", 0.0, listOf("Sheet1"), 0, 24, 10, false, false, emptyMap(), "Rust library not loaded")
+        }
+        return parseGridSnapshot(nativeGcOpen(name, bytes))
+    }
+
+    fun gcExecute(cmd: String, params: JSONObject = JSONObject()): GridSnapshot {
+        if (!loaded) {
+            return GridSnapshot(false, "unavailable", 0.0, listOf("Sheet1"), 0, 24, 10, false, false, emptyMap(), "Rust library not loaded")
+        }
+        return parseGridSnapshot(nativeGcExecute(cmd, params.toString()))
+    }
+
+    fun gcSave(name: String): ByteArray {
+        if (!loaded) return ByteArray(0)
+        return try {
+            nativeGcSave(name)
+        } catch (_: Exception) {
+            ByteArray(0)
+        }
+    }
+
+    private fun parseGridSnapshot(rawJson: String): GridSnapshot {
+        return try {
+            val root = JSONObject(rawJson)
+            val ok = root.optBoolean("ok", false)
+            val engine = root.optString("engine", "gridcraft-0.19.1")
+            val parseMs = root.optDouble("parse_ms", 0.0)
+            val err = root.optString("error", "").takeIf { it.isNotBlank() }
+
+            val namesArr = root.optJSONArray("sheet_names")
+            val sheetNames = mutableListOf<String>()
+            if (namesArr != null) {
+                for (i in 0 until namesArr.length()) {
+                    sheetNames.add(namesArr.optString(i, "Sheet${i + 1}"))
+                }
+            }
+            if (sheetNames.isEmpty()) sheetNames.add("Sheet1")
+
+            val activeSheet = root.optInt("active_sheet", 0)
+            val rowCount = root.optInt("row_count", 24).coerceAtLeast(16)
+            val colCount = root.optInt("col_count", 10).coerceAtLeast(8)
+            val canUndo = root.optBoolean("can_undo", false)
+            val canRedo = root.optBoolean("can_redo", false)
+
+            val cellsMap = mutableMapOf<Pair<Int, Int>, GridCellData>()
+            val cellsArr = root.optJSONArray("cells")
+            if (cellsArr != null) {
+                for (i in 0 until cellsArr.length()) {
+                    val c = cellsArr.optJSONObject(i) ?: continue
+                    val rIdx = c.optInt("r", -1)
+                    val cIdx = c.optInt("c", -1)
+                    if (rIdx >= 0 && cIdx >= 0) {
+                        cellsMap[rIdx to cIdx] = GridCellData(
+                            row = rIdx,
+                            col = cIdx,
+                            display = c.optString("display", ""),
+                            edit = c.optString("edit", ""),
+                            bold = c.optBoolean("bold", false),
+                            italic = c.optBoolean("italic", false)
+                        )
+                    }
+                }
+            }
+
+            GridSnapshot(ok, engine, parseMs, sheetNames, activeSheet, rowCount, colCount, canUndo, canRedo, cellsMap, err)
+        } catch (e: Exception) {
+            GridSnapshot(false, "gridcraft-0.19.1", 0.0, listOf("Sheet1"), 0, 24, 10, false, false, emptyMap(), e.message)
+        }
+    }
+
     fun parseDocx(bytes: ByteArray, fallbackTitle: String = "Document.docx"): NativeParseResult {
         if (!loaded) {
             val fallbackDoc = NativeDocModel(fallbackTitle, listOf(NativeParagraph("p_0", "Body", "")))
-            return NativeParseResult(false, 0.0, fallbackDoc, NativeDocStats(1, 0, 0), "Rust native library not loaded: ${initError ?: "unknown"}")
+            return NativeParseResult(false, 0.0, fallbackDoc, NativeDocStats(1, 0, 0), "Rust native library not loaded")
         }
         return try {
             val root = JSONObject(nativeParseDocx(bytes))
             val ok = root.optBoolean("ok", false)
             val parseMs = root.optDouble("parse_ms", 0.0)
             val err = root.optString("error", "").takeIf { it.isNotBlank() }
-
             val docObj = root.optJSONObject("doc")
             val paras = mutableListOf<NativeParagraph>()
             if (docObj != null) {
@@ -213,65 +283,6 @@ object NativeRustBridge {
             )
         } catch (_: Exception) {
             NativeDocStats(doc.paragraphs.size, 0, 0)
-        }
-    }
-
-    fun parseXlsx(bytes: ByteArray, fallbackTitle: String = "Spreadsheet.xlsx"): NativeXlsxParseResult {
-        val emptyGrid = List(16) { List(8) { "" } }
-        if (!loaded) {
-            return NativeXlsxParseResult(
-                false, 0.0, NativeSheetModel(fallbackTitle, "Sheet1", emptyGrid),
-                NativeSheetStats(16, 8, 0), "Rust native library not loaded"
-            )
-        }
-        return try {
-            val root = JSONObject(nativeParseXlsx(bytes))
-            val ok = root.optBoolean("ok", false)
-            val parseMs = root.optDouble("parse_ms", 0.0)
-            val err = root.optString("error", "").takeIf { it.isNotBlank() }
-            val sheetObj = root.optJSONObject("sheet")
-            val sheetName = sheetObj?.optString("sheet_name", "Sheet1") ?: "Sheet1"
-            val rowsArr = sheetObj?.optJSONArray("rows")
-            val parsedRows = mutableListOf<List<String>>()
-            if (rowsArr != null) {
-                for (r in 0 until rowsArr.length()) {
-                    val rowArr = rowsArr.optJSONArray(r) ?: continue
-                    val rowList = mutableListOf<String>()
-                    for (c in 0 until rowArr.length()) {
-                        rowList.add(rowArr.optString(c, ""))
-                    }
-                    parsedRows.add(rowList)
-                }
-            }
-            val finalRows = if (parsedRows.isEmpty()) emptyGrid else parsedRows
-            val statsObj = root.optJSONObject("stats")
-            val stats = NativeSheetStats(
-                rowCount = statsObj?.optInt("row_count", finalRows.size) ?: finalRows.size,
-                colCount = statsObj?.optInt("col_count", finalRows.firstOrNull()?.size ?: 0) ?: 0,
-                nonEmptyCells = statsObj?.optInt("non_empty_cells", 0) ?: 0
-            )
-            NativeXlsxParseResult(ok, parseMs, NativeSheetModel(fallbackTitle, sheetName, finalRows), stats, err)
-        } catch (e: Exception) {
-            NativeXlsxParseResult(false, 0.0, NativeSheetModel(fallbackTitle, "Sheet1", emptyGrid), NativeSheetStats(16, 8, 0), e.message)
-        }
-    }
-
-    fun buildXlsx(sheet: NativeSheetModel): ByteArray {
-        if (!loaded) return ByteArray(0)
-        return try {
-            val root = JSONObject()
-            root.put("title", sheet.title)
-            root.put("sheet_name", sheet.sheetName)
-            val rowsArr = JSONArray()
-            sheet.rows.forEach { row ->
-                val rArr = JSONArray()
-                row.forEach { cell -> rArr.put(cell) }
-                rowsArr.put(rArr)
-            }
-            root.put("rows", rowsArr)
-            nativeBuildXlsx(root.toString())
-        } catch (_: Exception) {
-            ByteArray(0)
         }
     }
 

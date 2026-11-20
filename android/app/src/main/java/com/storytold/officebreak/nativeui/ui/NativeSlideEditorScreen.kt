@@ -180,7 +180,9 @@ fun NativeSlideEditorScreen(
                     border = BorderStroke(1.dp, MoltenTokens.SlideOrange)
                 ) {
                     Text(
-                        text = if (engineInfo.loaded) "NATIVE RUST PPTX • ${engineInfo.arch}" else "FALLBACK MODE",
+                        text = if (engineInfo.loaded) "RUST PPTX • ${engineInfo.arch}" else "FALLBACK",
+                        maxLines = 1,
+                        softWrap = false,
                         color = Color(0xFFFDBA74),
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
