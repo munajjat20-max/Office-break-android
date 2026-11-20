@@ -25,7 +25,7 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        run: cargo install cargo-ndk --locked
 
       - name: Build Native Rust JNI Engine (libofficebreak_native.so)
         working-directory: native/officebreak-rust
@@ -108,7 +108,7 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        run: cargo install cargo-ndk --locked
 
       - name: Build Native Rust JNI Engine (libofficebreak_native.so)
         working-directory: native/officebreak-rust
