@@ -11,8 +11,8 @@ android {
         applicationId "com.storytold.officebreak.molten"
         minSdk 29
         targetSdk 36
-        versionCode 310
-        versionName "3.1.0"
+        versionCode 330
+        versionName "3.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

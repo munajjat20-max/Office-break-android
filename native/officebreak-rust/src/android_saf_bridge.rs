@@ -1,11 +1,12 @@
 #![cfg(target_os = "android")]
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use android_activity::AndroidApp;
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
-use jni::sys::{jint, jlong};
+use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 
 pub const APP_DOC_BREAK: i32 = 0;
@@ -25,6 +26,7 @@ pub enum NativeBridgeEvent {
         req_id: u64,
     },
     SwitchApp(i32),
+    BackPressed,
 }
 
 struct AndroidHost {
@@ -35,9 +37,29 @@ struct AndroidHost {
 
 static HOST: OnceLock<AndroidHost> = OnceLock::new();
 static EVENT_QUEUE: OnceLock<Mutex<Vec<NativeBridgeEvent>>> = OnceLock::new();
+static HAS_BACK_TARGET: AtomicBool = AtomicBool::new(false);
+static INSET_TOP_DP: AtomicI32 = AtomicI32::new(32);
+static INSET_BOTTOM_DP: AtomicI32 = AtomicI32::new(0);
+static INSET_IME_DP: AtomicI32 = AtomicI32::new(0);
 
 fn queue() -> &'static Mutex<Vec<NativeBridgeEvent>> {
     EVENT_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub fn set_has_back_target(has_target: bool) {
+    HAS_BACK_TARGET.store(has_target, Ordering::Relaxed);
+}
+
+pub fn inset_top_dp() -> i32 {
+    INSET_TOP_DP.load(Ordering::Relaxed).clamp(16, 96)
+}
+
+pub fn inset_bottom_dp() -> i32 {
+    INSET_BOTTOM_DP.load(Ordering::Relaxed).clamp(0, 96)
+}
+
+pub fn inset_ime_dp() -> i32 {
+    INSET_IME_DP.load(Ordering::Relaxed).clamp(0, 600)
 }
 
 pub fn init_android_bridge(app: &AndroidApp) {
@@ -95,16 +117,9 @@ pub fn internal_data_dir() -> PathBuf {
 }
 
 pub fn launch_open_picker(app_hint: i32, purpose: &str, req_id: u64) {
-    let Some(host) = HOST.get() else {
-        log::warn!("OfficeBreak SAF bridge not initialized for open picker");
-        return;
-    };
-    let Ok(mut env) = host.vm.attach_current_thread() else {
-        return;
-    };
-    let Ok(j_purpose) = env.new_string(purpose) else {
-        return;
-    };
+    let Some(host) = HOST.get() else { return };
+    let Ok(mut env) = host.vm.attach_current_thread() else { return };
+    let Ok(j_purpose) = env.new_string(purpose) else { return };
     let purpose_obj = JObject::from(j_purpose);
     if let Err(err) = env.call_method(
         host.activity.as_obj(),
@@ -116,7 +131,7 @@ pub fn launch_open_picker(app_hint: i32, purpose: &str, req_id: u64) {
             JValue::Long(req_id as i64),
         ],
     ) {
-        log::error!("OfficeBreak SAF bridge: launchOpenPicker JNI error: {err}");
+        log::error!("launchOpenPicker JNI error: {err}");
         let _ = env.exception_clear();
     }
 }
@@ -181,14 +196,50 @@ pub fn launch_print_pdf(job_name: &str, pdf_bytes: &[u8]) -> Result<(), String> 
     Ok(())
 }
 
+pub fn clipboard_get() -> String {
+    let Some(host) = HOST.get() else {
+        return String::new();
+    };
+    let Ok(mut env) = host.vm.attach_current_thread() else {
+        return String::new();
+    };
+    match env.call_method(host.activity.as_obj(), "getClipboardText", "()Ljava/lang/String;", &[]) {
+        Ok(val) => {
+            if let Ok(obj) = val.l() {
+                if !obj.is_null() {
+                    let jstr = JString::from(obj);
+                    if let Ok(s) = env.get_string(&jstr) {
+                        return s.into();
+                    }
+                }
+            }
+            String::new()
+        }
+        Err(_) => {
+            let _ = env.exception_clear();
+            String::new()
+        }
+    }
+}
+
+pub fn clipboard_set(text: &str) {
+    let Some(host) = HOST.get() else { return };
+    let Ok(mut env) = host.vm.attach_current_thread() else { return };
+    let Ok(j_text) = env.new_string(text) else { return };
+    let obj = JObject::from(j_text);
+    let _ = env.call_method(
+        host.activity.as_obj(),
+        "setClipboardText",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&obj)],
+    );
+    let _ = env.exception_clear();
+}
+
 pub fn open_external_url(url: &str) {
     let Some(host) = HOST.get() else { return };
-    let Ok(mut env) = host.vm.attach_current_thread() else {
-        return;
-    };
-    let Ok(j_url) = env.new_string(url) else {
-        return;
-    };
+    let Ok(mut env) = host.vm.attach_current_thread() else { return };
+    let Ok(j_url) = env.new_string(url) else { return };
     let url_obj = JObject::from(j_url);
     let _ = env.call_method(
         host.activity.as_obj(),
@@ -266,4 +317,36 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     if let Ok(mut q) = queue().lock() {
         q.push(NativeBridgeEvent::SwitchApp(app_hint));
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnBackPressed<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _this: JClass<'local>,
+) -> jboolean {
+    if HAS_BACK_TARGET.load(Ordering::Relaxed) {
+        if let Ok(mut q) = queue().lock() {
+            q.push(NativeBridgeEvent::BackPressed);
+        }
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnInsetsChanged<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _this: JClass<'local>,
+    top_dp: jint,
+    bottom_dp: jint,
+    ime_dp: jint,
+) {
+    INSET_TOP_DP.store(top_dp, Ordering::Relaxed);
+    INSET_BOTTOM_DP.store(bottom_dp, Ordering::Relaxed);
+    INSET_IME_DP.store(ime_dp, Ordering::Relaxed);
 }

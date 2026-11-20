@@ -1,5 +1,6 @@
 #![cfg(target_os = "android")]
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +13,11 @@ use deckcraft_ui_egui::{
     ControlRequest as DeckControlRequest, Inbox as DeckInbox, InboxEvent as DeckInboxEvent,
     InboxFile as DeckInboxFile, Services as DeckServices, SlideApp,
 };
-use egui::{Color32, FontData, FontDefinitions, FontFamily, RichText};
+use egui::{
+    Align, Area, Color32, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, Layout,
+    Margin, Modifiers, MouseWheelSource, MouseWheelUnit, Order, Pos2, RichText, ScrollArea, Stroke,
+    TouchId, TouchPhase, pos2, vec2,
+};
 use gridcraft_engine::{DocState as GridDocState, Session as GridSession, Trust as GridTrust};
 use gridcraft_ui_egui::{Inbox as GridInbox, Services as GridServices, SheetApp};
 use serde_json::json;
@@ -28,31 +33,8 @@ use crate::android_saf_bridge::{
 };
 use crate::unified_home::{HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ActiveTab {
-    Home,
-    DocBreak,
-    EclipseBreak,
-    SlideBreak,
-}
-
-impl ActiveTab {
-    fn to_kind(self) -> SuiteKind {
-        match self {
-            Self::EclipseBreak => SuiteKind::EclipseBreak,
-            Self::SlideBreak => SuiteKind::SlideBreak,
-            _ => SuiteKind::DocBreak,
-        }
-    }
-
-    fn from_hint(hint: i32) -> Self {
-        match hint {
-            APP_ECLIPSE_BREAK => Self::EclipseBreak,
-            APP_SLIDE_BREAK => Self::SlideBreak,
-            _ => Self::DocBreak,
-        }
-    }
-}
+const MAX_TABS: usize = 6;
+const RIBBON_SAFE_Y: f32 = 165.0;
 
 #[derive(Clone)]
 struct StagedExport {
@@ -96,7 +78,6 @@ fn allocate_staged_export(name: &str, save_to_library: Option<(SuiteKind, String
     path.to_string_lossy().into_owned()
 }
 
-/// Unified `egui::FontDefinitions` shared across Home, Doc Break, Eclipse Break, and Slide Break.
 fn build_unified_font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
@@ -200,17 +181,62 @@ fn ensure_unified_fonts(ctx: &egui::Context, unified: &FontDefinitions) {
     }
 }
 
-fn build_grid_services(
-    grid_inbox: GridInbox,
-    grid_pic_inbox: Arc<Mutex<Option<GridInbox>>>,
-) -> GridServices {
+fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
+    let word_inbox: WordInbox = Arc::new(Mutex::new(Vec::new()));
+    let mut word_services = WordServices::default();
+    word_services.inbox = Some(word_inbox.clone());
+    word_services.open_async = Some(Box::new(|purpose: &str| {
+        android_saf_bridge::launch_open_picker(APP_DOC_BREAK, purpose, 0);
+    }));
+    word_services.file_dialog = Some(Box::new(|req: FileDialogRequest| {
+        let (tx, rx) = mpsc::channel::<FileDialogAnswer>();
+        match req {
+            FileDialogRequest::Save { name, .. } => {
+                let path = allocate_staged_export(&name, None);
+                let _ = tx.send(Ok(vec![path]));
+            }
+            FileDialogRequest::Open { purpose } | FileDialogRequest::OpenMany { purpose } => {
+                android_saf_bridge::launch_open_picker(APP_DOC_BREAK, &purpose, 0);
+                let _ = tx.send(Ok(Vec::new()));
+            }
+        }
+        rx
+    }));
+    word_services.pick_save = Some(Box::new(|name: &str| {
+        Some(allocate_staged_export(name, None))
+    }));
+    word_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
+        android_saf_bridge::launch_save_picker(name, bytes)
+    }));
+    word_services.print_native = Some(Box::new(|pdf_bytes: Vec<u8>, _settings, _collate, _opts| {
+        let (tx, rx) = mpsc::channel();
+        let res = android_saf_bridge::launch_print_pdf("Office Break Document", &pdf_bytes)
+            .map(|_| "Sent to Android Print".to_string());
+        let _ = tx.send(res);
+        rx
+    }));
+
+    let (word_tx, word_rx) = mpsc::channel::<WordControlRequest>();
+    let word = WordApp::new(WordSession::new(WordDocument::new()), word_services)
+        .with_control(word_rx);
+    (word, word_tx, word_inbox)
+}
+
+fn build_grid_app(
+    sample_param: Option<&str>,
+    title: &str,
+) -> (SheetApp, GridInbox, Arc<Mutex<Option<GridInbox>>>) {
+    let grid_inbox: GridInbox = Arc::new(Mutex::new(Vec::new()));
+    let grid_pic_inbox: Arc<Mutex<Option<GridInbox>>> = Arc::new(Mutex::new(None));
+    let pic_slot = grid_pic_inbox.clone();
+
     let mut grid_services = GridServices::default();
-    grid_services.inbox = Some(grid_inbox);
+    grid_services.inbox = Some(grid_inbox.clone());
     grid_services.open_async = Some(Box::new(|| {
         android_saf_bridge::launch_open_picker(APP_ECLIPSE_BREAK, "document", 0);
     }));
     grid_services.pick_picture_async = Some(Box::new(move |inbox: GridInbox| {
-        if let Ok(mut slot) = grid_pic_inbox.lock() {
+        if let Ok(mut slot) = pic_slot.lock() {
             *slot = Some(inbox);
         }
         android_saf_bridge::launch_open_picker(APP_ECLIPSE_BREAK, "picture", 1);
@@ -221,24 +247,197 @@ fn build_grid_services(
     grid_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
         let _ = android_saf_bridge::launch_save_picker(name, bytes);
     }));
-    grid_services
+
+    let mut gs = GridSession::new();
+    if let Some(sample) = sample_param {
+        if let Some(wb) = gridcraft_engine::sample::build(sample) {
+            gs.add_document(GridDocState::new(
+                wb,
+                None,
+                title.to_string(),
+                GridTrust::Local,
+            ));
+        } else {
+            gs.new_workbook();
+        }
+    } else {
+        gs.new_workbook();
+    }
+    let sheet = SheetApp::new(gs, grid_services);
+    (sheet, grid_inbox, grid_pic_inbox)
+}
+
+fn build_slide_app(ctx: &egui::Context) -> (SlideApp, mpsc::Sender<DeckControlRequest>, DeckInbox) {
+    let deck_inbox: DeckInbox = Arc::new(Mutex::new(Vec::new()));
+    let mut deck_services = DeckServices::default();
+    deck_services.inbox = Some(deck_inbox.clone());
+    deck_services.open_async = Some(Box::new(|purpose: &str, req_id: u64| {
+        android_saf_bridge::launch_open_picker(APP_SLIDE_BREAK, purpose, req_id);
+    }));
+    deck_services.pick_save = Some(Box::new(|name: &str| {
+        Some(allocate_staged_export(name, None))
+    }));
+    deck_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
+        let _ = android_saf_bridge::launch_save_picker(name, bytes);
+    }));
+    deckcraft_ui_egui::install_ime_pass_hooks(ctx);
+    let (deck_tx, deck_rx) = mpsc::channel::<DeckControlRequest>();
+    let slide = SlideApp::new(DeckSession::with_new(), deck_services).with_control(deck_rx);
+    (slide, deck_tx, deck_inbox)
+}
+
+enum TabEngine {
+    Word(WordApp, mpsc::Sender<WordControlRequest>, WordInbox),
+    Sheet(SheetApp, GridInbox, Arc<Mutex<Option<GridInbox>>>),
+    Slide(SlideApp, mpsc::Sender<DeckControlRequest>, DeckInbox),
+}
+
+struct OpenTab {
+    id: u64,
+    title: String,
+    kind: SuiteKind,
+    engine: TabEngine,
+}
+
+#[derive(Default)]
+struct TouchGestureState {
+    touches: HashMap<TouchId, Pos2>,
+    single_start: Option<Pos2>,
+    single_last: Option<Pos2>,
+    single_start_time: Option<Instant>,
+    two_finger_start_time: Option<Instant>,
+    two_finger_mid: Option<Pos2>,
+    two_finger_zoomed: bool,
+    scrolling: bool,
+    pinch_prev_dist: Option<f32>,
+    context_menu_trigger: Option<Pos2>,
+}
+
+impl TouchGestureState {
+    fn process_raw_input(&mut self, raw: &mut egui::RawInput, draw_mode: bool) {
+        let mut add_scroll: Option<(f32, f32)> = None;
+        let mut add_zoom: Option<f32> = None;
+
+        for ev in &raw.events {
+            if let Event::Touch { id, phase, pos, .. } = ev {
+                match phase {
+                    TouchPhase::Start => {
+                        self.touches.insert(*id, *pos);
+                        if self.touches.len() == 1 {
+                            self.single_start = Some(*pos);
+                            self.single_last = Some(*pos);
+                            self.single_start_time = Some(Instant::now());
+                            self.scrolling = false;
+                            self.pinch_prev_dist = None;
+                        } else if self.touches.len() == 2 {
+                            self.scrolling = false;
+                            self.single_start_time = None;
+                            let pts: Vec<Pos2> = self.touches.values().copied().collect();
+                            self.pinch_prev_dist = Some(pts[0].distance(pts[1]).max(1.0));
+                            self.two_finger_start_time = Some(Instant::now());
+                            self.two_finger_mid = Some(pos2((pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5));
+                            self.two_finger_zoomed = false;
+                        }
+                    }
+                    TouchPhase::Move => {
+                        self.touches.insert(*id, *pos);
+                        if self.touches.len() == 2 {
+                            let pts: Vec<Pos2> = self.touches.values().copied().collect();
+                            let dist = pts[0].distance(pts[1]).max(1.0);
+                            if let Some(prev) = self.pinch_prev_dist {
+                                if prev > 8.0 {
+                                    let factor = (dist / prev).clamp(0.85, 1.18);
+                                    if (factor - 1.0).abs() > 0.008 {
+                                        add_zoom = Some(factor);
+                                        self.two_finger_zoomed = true;
+                                    }
+                                }
+                            }
+                            self.pinch_prev_dist = Some(dist);
+                        } else if self.touches.len() == 1 && !draw_mode {
+                            if let (Some(start), Some(last)) = (self.single_start, self.single_last) {
+                                if start.y > RIBBON_SAFE_Y {
+                                    if start.distance(*pos) > 8.0 {
+                                        self.single_start_time = None;
+                                    }
+                                    if !self.scrolling && start.distance(*pos) > 10.0 {
+                                        self.scrolling = true;
+                                    }
+                                    if self.scrolling {
+                                        let dx = pos.x - last.x;
+                                        let dy = pos.y - last.y;
+                                        if dx.abs() > 0.2 || dy.abs() > 0.2 {
+                                            add_scroll = Some((dx, dy));
+                                        }
+                                    }
+                                }
+                            }
+                            self.single_last = Some(*pos);
+                        }
+                    }
+                    TouchPhase::End | TouchPhase::Cancel => {
+                        self.touches.remove(id);
+                        if self.touches.is_empty() {
+                            // 2-finger quick tap -> Context Mini-Toolbar
+                            if let (Some(t0), Some(mid)) = (self.two_finger_start_time.take(), self.two_finger_mid.take()) {
+                                let ms = t0.elapsed().as_millis();
+                                if !self.two_finger_zoomed && (15..=320).contains(&ms) && mid.y > RIBBON_SAFE_Y {
+                                    self.context_menu_trigger = Some(mid);
+                                }
+                            }
+                            self.single_start = None;
+                            self.single_last = None;
+                            self.single_start_time = None;
+                            self.scrolling = false;
+                            self.pinch_prev_dist = None;
+                        } else if self.touches.len() == 1 {
+                            self.pinch_prev_dist = None;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 500 ms stationary long-press -> Context Mini-Toolbar
+        if !draw_mode && self.touches.len() == 1 {
+            if let (Some(t0), Some(start)) = (self.single_start_time, self.single_start) {
+                if start.y > RIBBON_SAFE_Y && t0.elapsed().as_millis() >= 500 {
+                    self.context_menu_trigger = Some(start);
+                    self.single_start_time = None;
+                }
+            }
+        }
+
+        if let Some(factor) = add_zoom {
+            raw.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
+            raw.events.push(Event::Zoom(factor));
+        } else if let Some((dx, dy)) = add_scroll {
+            raw.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
+            raw.events.push(Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(dx, dy),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+                source: MouseWheelSource::Unknown,
+            });
+        }
+    }
 }
 
 struct OfficeBreakPcSuite {
-    active: ActiveTab,
-    last_editor: SuiteKind,
+    show_home: bool,
+    tabs: Vec<OpenTab>,
+    active_tab_idx: Option<usize>,
+    next_tab_id: u64,
+    dragging_tab_id: Option<u64>,
     home: UnifiedHomeState,
-    word: WordApp,
-    word_tx: mpsc::Sender<WordControlRequest>,
-    sheet: SheetApp,
-    deck_tx: mpsc::Sender<DeckControlRequest>,
-    slide: SlideApp,
-    word_inbox: WordInbox,
-    grid_inbox: GridInbox,
-    grid_pic_inbox: Arc<Mutex<Option<GridInbox>>>,
-    deck_inbox: DeckInbox,
     android_app: AndroidApp,
-    ui_zoom: f32,
+    pending_canvas_zoom: Option<f32>,
+    pending_synthetic_events: Vec<Event>,
+    touch_keyboard_locked: bool,
+    draw_mode_active: bool,
+    context_menu_pos: Option<Pos2>,
+    touch_gestures: TouchGestureState,
     unified_fonts: FontDefinitions,
 }
 
@@ -250,118 +449,182 @@ impl OfficeBreakPcSuite {
         cc.egui_ctx.set_fonts(unified_fonts.clone());
 
         let home = UnifiedHomeState::load(android_saf_bridge::internal_data_dir());
-        let start_tab = if home.options.start_on_home {
-            ActiveTab::Home
-        } else {
-            ActiveTab::DocBreak
-        };
-        let ui_zoom = home.options.ui_zoom;
+        let show_home = home.options.start_on_home;
 
-        // WordCraft (Doc Break)
-        let word_inbox: WordInbox = Arc::new(Mutex::new(Vec::new()));
-        let mut word_services = WordServices::default();
-        word_services.inbox = Some(word_inbox.clone());
-        word_services.open_async = Some(Box::new(|purpose: &str| {
-            android_saf_bridge::launch_open_picker(APP_DOC_BREAK, purpose, 0);
-        }));
-        word_services.file_dialog = Some(Box::new(|req: FileDialogRequest| {
-            let (tx, rx) = mpsc::channel::<FileDialogAnswer>();
-            match req {
-                FileDialogRequest::Save { name, .. } => {
-                    let path = allocate_staged_export(&name, None);
-                    let _ = tx.send(Ok(vec![path]));
+        let mut suite = Self {
+            show_home,
+            tabs: Vec::new(),
+            active_tab_idx: None,
+            next_tab_id: 1,
+            dragging_tab_id: None,
+            home,
+            android_app,
+            pending_canvas_zoom: None,
+            pending_synthetic_events: Vec::new(),
+            touch_keyboard_locked: false,
+            draw_mode_active: false,
+            context_menu_pos: None,
+            touch_gestures: TouchGestureState::default(),
+            unified_fonts,
+        };
+
+        if !show_home {
+            let _ = suite.open_new_tab(SuiteKind::DocBreak, "Document.docx".into(), Some("blank"), false, &cc.egui_ctx);
+        }
+        suite
+    }
+
+    fn active_tab_mut(&mut self) -> Option<&mut OpenTab> {
+        let idx = self.active_tab_idx?;
+        self.tabs.get_mut(idx)
+    }
+
+    fn open_new_tab(
+        &mut self,
+        kind: SuiteKind,
+        title: String,
+        template_param: Option<&str>,
+        is_theme: bool,
+        ctx: &egui::Context,
+    ) -> bool {
+        if self.tabs.len() >= MAX_TABS {
+            self.home.status_banner = Some(format!(
+                "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
+            ));
+            self.show_home = true;
+            return false;
+        }
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+
+        let engine = match kind {
+            SuiteKind::DocBreak => {
+                let (word, tx, inbox) = build_word_app();
+                if let Some(param) = template_param {
+                    let (req, _) = WordControlRequest::new(
+                        "engine.execute",
+                        json!({ "command": "file.new", "params": { "template": param } }),
+                    );
+                    let _ = tx.send(req);
                 }
-                FileDialogRequest::Open { purpose } | FileDialogRequest::OpenMany { purpose } => {
-                    android_saf_bridge::launch_open_picker(APP_DOC_BREAK, &purpose, 0);
-                    let _ = tx.send(Ok(Vec::new()));
+                TabEngine::Word(word, tx, inbox)
+            }
+            SuiteKind::EclipseBreak => {
+                let sample = template_param.filter(|p| *p != "blank");
+                let (sheet, inbox, pic_inbox) = build_grid_app(sample, &title);
+                TabEngine::Sheet(sheet, inbox, pic_inbox)
+            }
+            SuiteKind::SlideBreak => {
+                let (slide, tx, inbox) = build_slide_app(ctx);
+                if let Some(param) = template_param {
+                    let params = if param.is_empty() {
+                        json!({})
+                    } else if is_theme {
+                        json!({ "theme": param })
+                    } else {
+                        json!({ "template": param })
+                    };
+                    let (req, _) = DeckControlRequest::new(
+                        "engine.execute",
+                        json!({ "command": "file.new", "params": params }),
+                    );
+                    let _ = tx.send(req);
+                }
+                TabEngine::Slide(slide, tx, inbox)
+            }
+        };
+
+        self.tabs.push(OpenTab {
+            id,
+            title: title.clone(),
+            kind,
+            engine,
+        });
+        let new_idx = self.tabs.len() - 1;
+        self.active_tab_idx = Some(new_idx);
+        self.show_home = false;
+        self.home.active_export_kind = kind;
+        self.home.active_doc_name = title;
+        ctx.request_repaint();
+        true
+    }
+
+    fn open_bytes_in_new_or_active_tab(
+        &mut self,
+        kind: SuiteKind,
+        name: String,
+        bytes: Vec<u8>,
+        ctx: &egui::Context,
+    ) {
+        if !self.open_new_tab(kind, name.clone(), None, false, ctx) {
+            return;
+        }
+        if let Some(tab) = self.active_tab_mut() {
+            match &tab.engine {
+                TabEngine::Word(_, _, inbox) => {
+                    if let Ok(mut q) = inbox.lock() {
+                        q.push((name, bytes));
+                    }
+                }
+                TabEngine::Sheet(_, inbox, _) => {
+                    if let Ok(mut q) = inbox.lock() {
+                        q.push((name, bytes));
+                    }
+                }
+                TabEngine::Slide(_, _, inbox) => {
+                    if let Ok(mut q) = inbox.lock() {
+                        q.push(DeckInboxEvent::File(DeckInboxFile { id: 0, name, bytes }));
+                    }
                 }
             }
-            rx
-        }));
-        word_services.pick_save = Some(Box::new(|name: &str| {
-            Some(allocate_staged_export(name, None))
-        }));
-        word_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-            android_saf_bridge::launch_save_picker(name, bytes)
-        }));
-        word_services.print_native = Some(Box::new(|pdf_bytes: Vec<u8>, _settings, _collate, _opts| {
-            let (tx, rx) = mpsc::channel();
-            let res = android_saf_bridge::launch_print_pdf("Office Break Document", &pdf_bytes)
-                .map(|_| "Sent to Android Print".to_string());
-            let _ = tx.send(res);
-            rx
-        }));
-
-        let (word_tx, word_rx) = mpsc::channel::<WordControlRequest>();
-        let word = WordApp::new(WordSession::new(WordDocument::new()), word_services)
-            .with_control(word_rx);
-
-        // GridCraft (Eclipse Break)
-        let grid_inbox: GridInbox = Arc::new(Mutex::new(Vec::new()));
-        let grid_pic_inbox: Arc<Mutex<Option<GridInbox>>> = Arc::new(Mutex::new(None));
-        let mut grid_session = GridSession::new();
-        grid_session.new_workbook();
-        let sheet = SheetApp::new(
-            grid_session,
-            build_grid_services(grid_inbox.clone(), grid_pic_inbox.clone()),
-        );
-
-        // DeckCraft (Slide Break)
-        let deck_inbox: DeckInbox = Arc::new(Mutex::new(Vec::new()));
-        let mut deck_services = DeckServices::default();
-        deck_services.inbox = Some(deck_inbox.clone());
-        deck_services.open_async = Some(Box::new(|purpose: &str, req_id: u64| {
-            android_saf_bridge::launch_open_picker(APP_SLIDE_BREAK, purpose, req_id);
-        }));
-        deck_services.pick_save = Some(Box::new(|name: &str| {
-            Some(allocate_staged_export(name, None))
-        }));
-        deck_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-            let _ = android_saf_bridge::launch_save_picker(name, bytes);
-        }));
-        deckcraft_ui_egui::install_ime_pass_hooks(&cc.egui_ctx);
-        let (deck_tx, deck_rx) = mpsc::channel::<DeckControlRequest>();
-        let slide = SlideApp::new(DeckSession::with_new(), deck_services).with_control(deck_rx);
-
-        Self {
-            active: start_tab,
-            last_editor: SuiteKind::DocBreak,
-            home,
-            word,
-            word_tx,
-            sheet,
-            deck_tx,
-            slide,
-            word_inbox,
-            grid_inbox,
-            grid_pic_inbox,
-            deck_inbox,
-            android_app,
-            ui_zoom,
-            unified_fonts,
         }
     }
 
-    fn send_word_cmd(&self, command: &str, params: serde_json::Value) {
-        let (req, _rx) = WordControlRequest::new(
-            "engine.execute",
-            json!({ "command": command, "params": params }),
-        );
-        let _ = self.word_tx.send(req);
+    fn close_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(idx);
+        if self.tabs.is_empty() {
+            self.active_tab_idx = None;
+            self.show_home = true;
+        } else if let Some(cur) = self.active_tab_idx {
+            if cur == idx {
+                self.active_tab_idx = Some(idx.min(self.tabs.len() - 1));
+            } else if cur > idx {
+                self.active_tab_idx = Some(cur - 1);
+            }
+        }
     }
 
-    fn send_deck_cmd(&self, command: &str, params: serde_json::Value) {
-        let (req, _rx) = DeckControlRequest::new(
-            "engine.execute",
-            json!({ "command": command, "params": params }),
-        );
-        let _ = self.deck_tx.send(req);
+    fn send_cmd_to_active_or_kind(&self, kind: SuiteKind, command: &str, params: serde_json::Value) {
+        let target = self
+            .active_tab_idx
+            .and_then(|i| self.tabs.get(i))
+            .filter(|t| t.kind == kind)
+            .or_else(|| self.tabs.iter().find(|t| t.kind == kind));
+        let Some(tab) = target else { return };
+        match &tab.engine {
+            TabEngine::Word(_, tx, _) => {
+                let (req, _) = WordControlRequest::new(
+                    "engine.execute",
+                    json!({ "command": command, "params": params }),
+                );
+                let _ = tx.send(req);
+            }
+            TabEngine::Slide(_, tx, _) => {
+                let (req, _) = DeckControlRequest::new(
+                    "engine.execute",
+                    json!({ "command": command, "params": params }),
+                );
+                let _ = tx.send(req);
+            }
+            TabEngine::Sheet(_, _, _) => {}
+        }
     }
 
     fn drain_staged_exports(&mut self) {
-        let Ok(mut q) = staged_exports().lock() else {
-            return;
-        };
+        let Ok(mut q) = staged_exports().lock() else { return };
         let mut remaining = Vec::with_capacity(q.len());
         for item in q.drain(..) {
             if let Ok(bytes) = fs::read(&item.path) {
@@ -385,6 +648,24 @@ impl OfficeBreakPcSuite {
         *q = remaining;
     }
 
+    fn handle_back_pressed(&mut self) {
+        // Priority: (1) modals -> (2) context mini-bar -> (3) Draw Mode -> (4) Editor -> Home
+        if self.home.close_top_modal() {
+            return;
+        }
+        if self.context_menu_pos.is_some() {
+            self.context_menu_pos = None;
+            return;
+        }
+        if self.draw_mode_active {
+            self.draw_mode_active = false;
+            return;
+        }
+        if !self.show_home {
+            self.show_home = true;
+        }
+    }
+
     fn process_bridge_events(&mut self, ctx: &egui::Context) {
         let events = android_saf_bridge::drain_events();
         if events.is_empty() {
@@ -392,9 +673,22 @@ impl OfficeBreakPcSuite {
         }
         for ev in events {
             match ev {
+                NativeBridgeEvent::BackPressed => {
+                    self.handle_back_pressed();
+                }
                 NativeBridgeEvent::SwitchApp(hint) => {
-                    self.active = ActiveTab::from_hint(hint);
-                    self.last_editor = self.active.to_kind();
+                    let kind = match hint {
+                        APP_ECLIPSE_BREAK => SuiteKind::EclipseBreak,
+                        APP_SLIDE_BREAK => SuiteKind::SlideBreak,
+                        _ => SuiteKind::DocBreak,
+                    };
+                    if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
+                        self.active_tab_idx = Some(idx);
+                        self.show_home = false;
+                    } else {
+                        let title = format!("Document.{}", kind.ext());
+                        self.open_new_tab(kind, title, Some("blank"), false, ctx);
+                    }
                 }
                 NativeBridgeEvent::FileOpened {
                     app_hint,
@@ -402,50 +696,44 @@ impl OfficeBreakPcSuite {
                     name,
                     bytes,
                 } => {
-                    self.active = ActiveTab::from_hint(app_hint);
-                    self.last_editor = self.active.to_kind();
-                    self.home.active_export_kind = self.last_editor;
-                    self.home.active_doc_name = name.clone();
-                    match self.active {
-                        ActiveTab::DocBreak | ActiveTab::Home => {
-                            if let Ok(mut q) = self.word_inbox.lock() {
-                                q.push((name, bytes));
-                            }
-                        }
-                        ActiveTab::EclipseBreak => {
-                            if req_id == 1 {
-                                if let Ok(mut slot) = self.grid_pic_inbox.lock() {
-                                    if let Some(pic_inbox) = slot.take() {
-                                        if let Ok(mut q) = pic_inbox.lock() {
-                                            q.push((name, bytes));
+                    let kind = match app_hint {
+                        APP_ECLIPSE_BREAK => SuiteKind::EclipseBreak,
+                        APP_SLIDE_BREAK => SuiteKind::SlideBreak,
+                        _ => SuiteKind::DocBreak,
+                    };
+                    if req_id > 0 {
+                        if let Some(tab) = self.active_tab_mut() {
+                            match &tab.engine {
+                                TabEngine::Sheet(_, _, pic_slot) if req_id == 1 => {
+                                    if let Ok(mut s) = pic_slot.lock() {
+                                        if let Some(pinbox) = s.take() {
+                                            if let Ok(mut q) = pinbox.lock() {
+                                                q.push((name, bytes));
+                                            }
+                                            continue;
                                         }
-                                        continue;
                                     }
                                 }
-                            }
-                            if let Ok(mut q) = self.grid_inbox.lock() {
-                                q.push((name, bytes));
-                            }
-                        }
-                        ActiveTab::SlideBreak => {
-                            if let Ok(mut q) = self.deck_inbox.lock() {
-                                q.push(DeckInboxEvent::File(DeckInboxFile {
-                                    id: req_id,
-                                    name,
-                                    bytes,
-                                }));
+                                TabEngine::Slide(_, _, inbox) => {
+                                    if let Ok(mut q) = inbox.lock() {
+                                        q.push(DeckInboxEvent::File(DeckInboxFile { id: req_id, name, bytes }));
+                                    }
+                                    continue;
+                                }
+                                _ => {}
                             }
                         }
                     }
+                    self.open_bytes_in_new_or_active_tab(kind, name, bytes, ctx);
                 }
                 NativeBridgeEvent::FileCancelled { app_hint, req_id } => {
                     if app_hint == APP_SLIDE_BREAK {
-                        if let Ok(mut q) = self.deck_inbox.lock() {
-                            q.push(DeckInboxEvent::Cancelled { id: req_id });
-                        }
-                    } else if app_hint == APP_ECLIPSE_BREAK && req_id == 1 {
-                        if let Ok(mut slot) = self.grid_pic_inbox.lock() {
-                            *slot = None;
+                        if let Some(tab) = self.active_tab_mut() {
+                            if let TabEngine::Slide(_, _, inbox) = &tab.engine {
+                                if let Ok(mut q) = inbox.lock() {
+                                    q.push(DeckInboxEvent::Cancelled { id: req_id });
+                                }
+                            }
                         }
                     }
                 }
@@ -463,55 +751,28 @@ impl OfficeBreakPcSuite {
                 is_theme,
                 title,
             } => {
-                self.last_editor = kind;
-                self.home.active_export_kind = kind;
-                self.home.active_doc_name = title.clone();
-                match kind {
-                    SuiteKind::DocBreak => {
-                        self.send_word_cmd("file.new", json!({ "template": param }));
-                        self.active = ActiveTab::DocBreak;
-                    }
-                    SuiteKind::EclipseBreak => {
-                        let mut gs = GridSession::new();
-                        if param != "blank" {
-                            if let Some(wb) = gridcraft_engine::sample::build(param) {
-                                gs.add_document(GridDocState::new(
-                                    wb,
-                                    None,
-                                    title,
-                                    GridTrust::Local,
-                                ));
-                            } else {
-                                gs.new_workbook();
-                            }
-                        } else {
-                            gs.new_workbook();
-                        }
-                        self.sheet = SheetApp::new(
-                            gs,
-                            build_grid_services(self.grid_inbox.clone(), self.grid_pic_inbox.clone()),
-                        );
-                        self.active = ActiveTab::EclipseBreak;
-                    }
-                    SuiteKind::SlideBreak => {
-                        let params = if param.is_empty() {
-                            json!({})
-                        } else if is_theme {
-                            json!({ "theme": param })
-                        } else {
-                            json!({ "template": param })
-                        };
-                        self.send_deck_cmd("file.new", params);
-                        self.active = ActiveTab::SlideBreak;
-                    }
-                }
-                ctx.request_repaint();
+                self.open_new_tab(kind, title, Some(param), is_theme, ctx);
             }
-            HomeAction::OpenLibraryDoc { .. } | HomeAction::RestoreRecovery { .. } => {}
+            HomeAction::OpenLibraryDoc { doc, bytes } => {
+                self.open_bytes_in_new_or_active_tab(doc.kind, doc.name, bytes, ctx);
+            }
+            HomeAction::RestoreRecovery { kind, name, bytes } => {
+                self.open_bytes_in_new_or_active_tab(kind, name, bytes, ctx);
+            }
             HomeAction::ImportFromSaf => {
-                android_saf_bridge::launch_open_picker(-1, "document", 0);
+                if self.tabs.len() >= MAX_TABS {
+                    self.home.status_banner = Some(format!(
+                        "Maximum {MAX_TABS} open tabs reached — close an open tab before importing."
+                    ));
+                } else {
+                    android_saf_bridge::launch_open_picker(-1, "document", 0);
+                }
             }
             HomeAction::ExportFormat { kind, ext, title } => {
+                if !self.tabs.iter().any(|t| t.kind == kind) {
+                    self.home.status_banner = Some(format!("Open a {} document tab first before exporting.", kind.label()));
+                    return;
+                }
                 let stem = std::path::Path::new(&title)
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -520,75 +781,76 @@ impl OfficeBreakPcSuite {
                 match kind {
                     SuiteKind::DocBreak => {
                         if ext == "pdf" {
-                            self.send_word_cmd("file.exportPdf", json!({ "path": out_name }));
+                            self.send_cmd_to_active_or_kind(kind, "file.exportPdf", json!({ "path": out_name }));
                         } else if ext == "png" {
-                            self.send_word_cmd("file.exportPng", json!({ "path": out_name }));
+                            self.send_cmd_to_active_or_kind(kind, "file.exportPng", json!({ "path": out_name }));
                         } else {
-                            self.send_word_cmd("file.saveAs", json!({ "path": out_name }));
+                            self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({ "path": out_name }));
                         }
                     }
                     SuiteKind::EclipseBreak => {
-                        self.active = ActiveTab::EclipseBreak;
-                        self.home.status_banner = Some(
-                            "Switched to Eclipse Break — use File → Export to pick PDF, CSV, or HTML.".into(),
-                        );
+                        if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
+                            self.active_tab_idx = Some(idx);
+                            self.show_home = false;
+                        }
                     }
                     SuiteKind::SlideBreak => {
                         let out_path = allocate_staged_export(&out_name, None);
-                        let (req, _) = DeckControlRequest::new(
-                            "app.export",
-                            json!({ "path": out_path }),
-                        );
-                        let _ = self.deck_tx.send(req);
+                        if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
+                            if let TabEngine::Slide(_, tx, _) = &tab.engine {
+                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": out_path }));
+                                let _ = tx.send(req);
+                            }
+                        }
                     }
                 }
             }
             HomeAction::PrintActiveDoc(kind) => {
                 if kind == SuiteKind::DocBreak {
-                    self.send_word_cmd("file.print", json!({}));
+                    self.send_cmd_to_active_or_kind(kind, "file.print", json!({}));
                 }
-                self.active = match kind {
-                    SuiteKind::DocBreak => ActiveTab::DocBreak,
-                    SuiteKind::EclipseBreak => ActiveTab::EclipseBreak,
-                    SuiteKind::SlideBreak => ActiveTab::SlideBreak,
-                };
+                if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
+                    self.active_tab_idx = Some(idx);
+                    self.show_home = false;
+                }
             }
             HomeAction::SaveActiveToLibrary { kind, name, tag } => {
-                let fname = if name.contains('.') {
-                    name
-                } else {
-                    format!("{name}.{}", kind.ext())
-                };
+                if !self.tabs.iter().any(|t| t.kind == kind) {
+                    self.home.status_banner = Some(format!("Open a {} tab first to save it to My documents.", kind.label()));
+                    return;
+                }
+                let fname = if name.contains('.') { name } else { format!("{name}.{}", kind.ext()) };
                 match kind {
                     SuiteKind::DocBreak => {
                         let staged = allocate_staged_export(&fname, Some((kind, tag)));
-                        self.send_word_cmd("file.saveAs", json!({ "path": staged }));
+                        self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({ "path": staged }));
                     }
                     SuiteKind::SlideBreak => {
                         let staged = allocate_staged_export(&fname, Some((kind, tag)));
-                        let (req, _) = DeckControlRequest::new(
-                            "app.save",
-                            json!({ "path": staged }),
-                        );
-                        let _ = self.deck_tx.send(req);
+                        if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
+                            if let TabEngine::Slide(_, tx, _) = &tab.engine {
+                                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
+                                let _ = tx.send(req);
+                            }
+                        }
                     }
                     SuiteKind::EclipseBreak => {
-                        self.home.status_banner = Some(
-                            "Use Eclipse Break File → Save As to export your workbook to Android Storage.".into(),
-                        );
+                        self.home.status_banner = Some("Use Eclipse Break File → Save As to export your workbook.".into());
                     }
                 }
             }
             HomeAction::SaveActiveToDevice(kind) => match kind {
-                SuiteKind::DocBreak => self.send_word_cmd("file.save", json!({})),
-                SuiteKind::SlideBreak => self.send_deck_cmd("file.save", json!({})),
+                SuiteKind::DocBreak | SuiteKind::SlideBreak => self.send_cmd_to_active_or_kind(kind, "file.save", json!({})),
                 SuiteKind::EclipseBreak => {
-                    self.active = ActiveTab::EclipseBreak;
+                    if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
+                        self.active_tab_idx = Some(idx);
+                        self.show_home = false;
+                    }
                 }
             },
             HomeAction::EncryptDoc(pw) => {
-                self.send_word_cmd("file.encrypt", json!({ "password": pw }));
-                self.home.status_banner = Some("Password protection applied to Doc Break document.".into());
+                self.send_cmd_to_active_or_kind(SuiteKind::DocBreak, "file.encrypt", json!({ "password": pw }));
+                self.home.status_banner = Some("Password protection applied to active Doc Break document.".into());
             }
             HomeAction::UpdateDocProperties {
                 title,
@@ -597,7 +859,8 @@ impl OfficeBreakPcSuite {
                 keywords,
                 category,
             } => {
-                self.send_word_cmd(
+                self.send_cmd_to_active_or_kind(
+                    SuiteKind::DocBreak,
                     "file.properties",
                     json!({
                         "title": title,
@@ -609,47 +872,66 @@ impl OfficeBreakPcSuite {
                 );
                 self.home.status_banner = Some("Updated document properties.".into());
             }
-            HomeAction::ApplyUserOptions(opts) => {
-                self.ui_zoom = opts.ui_zoom;
-            }
-            HomeAction::SwitchToEditor(kind) => {
-                self.last_editor = kind;
-                self.active = match kind {
-                    SuiteKind::DocBreak => ActiveTab::DocBreak,
-                    SuiteKind::EclipseBreak => ActiveTab::EclipseBreak,
-                    SuiteKind::SlideBreak => ActiveTab::SlideBreak,
-                };
-            }
         }
     }
 
-    fn open_bytes_in_suite(&mut self, kind: SuiteKind, name: String, bytes: Vec<u8>) {
-        self.last_editor = kind;
-        self.home.active_export_kind = kind;
-        self.home.active_doc_name = name.clone();
-        match kind {
-            SuiteKind::DocBreak => {
-                if let Ok(mut q) = self.word_inbox.lock() {
-                    q.push((name, bytes));
-                }
-                self.active = ActiveTab::DocBreak;
-            }
-            SuiteKind::EclipseBreak => {
-                if let Ok(mut q) = self.grid_inbox.lock() {
-                    q.push((name, bytes));
-                }
-                self.active = ActiveTab::EclipseBreak;
-            }
-            SuiteKind::SlideBreak => {
-                if let Ok(mut q) = self.deck_inbox.lock() {
-                    q.push(DeckInboxEvent::File(DeckInboxFile {
-                        id: 0,
-                        name,
-                        bytes,
-                    }));
-                }
-                self.active = ActiveTab::SlideBreak;
-            }
+    fn render_context_mini_bar(&mut self, ctx: &egui::Context) {
+        let Some(pos) = self.context_menu_pos else { return };
+        let anchor = pos2((pos.x - 130.0).max(12.0), (pos.y - 54.0).max(70.0));
+        let mut dismiss = false;
+        let active_kind = self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| t.kind);
+
+        Area::new(Id::new("ob_context_mini_bar"))
+            .fixed_pos(anchor)
+            .order(Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(15, 23, 42))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::symmetric(8, 6))
+                    .show(ui, |bar| {
+                        bar.horizontal(|h| {
+                            let c = Color32::WHITE;
+                            if h.button(RichText::new("Cut").size(12.5).color(c)).clicked() {
+                                self.pending_synthetic_events.push(Event::Cut);
+                                dismiss = true;
+                            }
+                            if h.button(RichText::new("Copy").size(12.5).color(c)).clicked() {
+                                self.pending_synthetic_events.push(Event::Copy);
+                                dismiss = true;
+                            }
+                            if h.button(RichText::new("Paste").size(12.5).color(c)).clicked() {
+                                let text = android_saf_bridge::clipboard_get();
+                                if !text.is_empty() {
+                                    self.pending_synthetic_events.push(Event::Paste(text));
+                                }
+                                dismiss = true;
+                            }
+                            if h.button(RichText::new("A-").size(12.5).color(c)).clicked() {
+                                self.pending_canvas_zoom = Some(0.90);
+                            }
+                            if h.button(RichText::new("A+").size(12.5).color(c)).clicked() {
+                                self.pending_canvas_zoom = Some(1.10);
+                            }
+                            if let Some(kind) = active_kind {
+                                if kind == SuiteKind::DocBreak || kind == SuiteKind::SlideBreak {
+                                    if h.button(RichText::new("Comment").size(12.5).color(c)).clicked() {
+                                        let cmd = if kind == SuiteKind::SlideBreak { "insert.comment" } else { "review.newComment" };
+                                        self.send_cmd_to_active_or_kind(kind, cmd, json!({}));
+                                        dismiss = true;
+                                    }
+                                }
+                            }
+                            if h.button(RichText::new("×").size(13.0).color(Color32::from_rgb(148, 163, 184))).clicked() {
+                                dismiss = true;
+                            }
+                        });
+                    });
+            });
+
+        if dismiss {
+            self.context_menu_pos = None;
         }
     }
 }
@@ -658,160 +940,259 @@ impl eframe::App for OfficeBreakPcSuite {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_bridge_events(ctx);
         self.drain_staged_exports();
-        ctx.set_zoom_factor(self.ui_zoom);
 
-        // Always tick engines so ControlRequests & Inbox deliveries process even from Unified Home
-        self.word.logic(ctx);
-        self.sheet.logic(ctx);
-        self.slide.logic(ctx);
+        if let Some(pos) = self.touch_gestures.context_menu_trigger.take() {
+            self.context_menu_pos = Some(pos);
+        }
+
+        // Keep Android Back priority flag synchronized without blocking UI thread
+        let can_consume_back = self.home.has_open_modal()
+            || self.context_menu_pos.is_some()
+            || self.draw_mode_active
+            || !self.show_home;
+        android_saf_bridge::set_has_back_target(can_consume_back);
+
+        for tab in &mut self.tabs {
+            match &mut tab.engine {
+                TabEngine::Word(w, _, _) => w.logic(ctx),
+                TabEngine::Sheet(s, _, _) => s.logic(ctx),
+                TabEngine::Slide(d, _, _) => d.logic(ctx),
+            }
+        }
         ensure_unified_fonts(ctx, &self.unified_fonts);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        match self.active {
-            ActiveTab::Home => {}
-            ActiveTab::DocBreak => self.word.raw_input_hook(ctx, raw),
-            ActiveTab::EclipseBreak => self.sheet.raw_input_hook(ctx, raw),
-            ActiveTab::SlideBreak => self.slide.raw_input_hook(ctx, raw),
+        if !self.show_home {
+            if let Some(factor) = self.pending_canvas_zoom.take() {
+                raw.events.push(Event::Zoom(factor));
+            }
+            if !self.pending_synthetic_events.is_empty() {
+                raw.events.extend(self.pending_synthetic_events.drain(..));
+            }
+            self.touch_gestures.process_raw_input(raw, self.draw_mode_active);
+            if let Some(tab) = self.active_tab_mut() {
+                match &mut tab.engine {
+                    TabEngine::Word(w, _, _) => w.raw_input_hook(ctx, raw),
+                    TabEngine::Sheet(s, _, _) => s.raw_input_hook(ctx, raw),
+                    TabEngine::Slide(d, _, _) => d.raw_input_hook(ctx, raw),
+                }
+            }
         }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let top_pad = android_saf_bridge::inset_top_dp().max(24) as i8;
+        let top_bg = if self.home.options.amoled_mode {
+            Color32::BLACK
+        } else {
+            Color32::from_rgb(10, 15, 28)
+        };
+
         egui::Panel::top("office_break_suite_switcher")
             .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(10, 15, 28))
-                    .inner_margin(egui::Margin {
+                egui::Frame::NONE
+                    .fill(top_bg)
+                    .inner_margin(Margin {
                         left: 10,
                         right: 10,
-                        top: 32,
+                        top: top_pad,
                         bottom: 6,
                     }),
             )
             .show(ui, |bar| {
-                bar.horizontal_wrapped(|h| {
-                    let home_sel = self.active == ActiveTab::Home;
-                    if h.selectable_label(
-                        home_sel,
-                        RichText::new("🏠  Home")
-                            .strong()
-                            .color(if home_sel {
-                                Color32::from_rgb(147, 197, 253)
-                            } else {
-                                Color32::from_rgb(203, 213, 225)
-                            }),
-                    )
-                    .clicked()
-                    {
-                        self.active = ActiveTab::Home;
-                    }
+                let prev_vis = bar.style().visuals.clone();
+                bar.style_mut().visuals.selection.bg_fill = Color32::from_rgb(37, 99, 235);
+                bar.style_mut().visuals.selection.stroke = Stroke::new(1.0, Color32::from_rgb(96, 165, 250));
+                bar.style_mut().visuals.widgets.inactive.bg_fill = Color32::from_rgb(30, 41, 59);
+                bar.style_mut().visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(30, 41, 59);
 
-                    let doc_sel = self.active == ActiveTab::DocBreak;
-                    if h.selectable_label(
-                        doc_sel,
-                        RichText::new("W  Doc Break")
-                            .strong()
-                            .color(if doc_sel {
-                                Color32::from_rgb(96, 165, 250)
-                            } else {
-                                Color32::from_rgb(203, 213, 225)
-                            }),
-                    )
-                    .clicked()
-                    {
-                        self.active = ActiveTab::DocBreak;
-                        self.last_editor = SuiteKind::DocBreak;
-                        self.home.active_export_kind = SuiteKind::DocBreak;
-                    }
+                let mut close_idx: Option<usize> = None;
+                let mut swap_pair: Option<(usize, usize)> = None;
 
-                    let sheet_sel = self.active == ActiveTab::EclipseBreak;
-                    if h.selectable_label(
-                        sheet_sel,
-                        RichText::new("X  Eclipse Break")
-                            .strong()
-                            .color(if sheet_sel {
-                                Color32::from_rgb(52, 211, 153)
-                            } else {
-                                Color32::from_rgb(203, 213, 225)
-                            }),
-                    )
-                    .clicked()
-                    {
-                        self.active = ActiveTab::EclipseBreak;
-                        self.last_editor = SuiteKind::EclipseBreak;
-                        self.home.active_export_kind = SuiteKind::EclipseBreak;
-                    }
-
-                    let slide_sel = self.active == ActiveTab::SlideBreak;
-                    if h.selectable_label(
-                        slide_sel,
-                        RichText::new("P  Slide Break")
-                            .strong()
-                            .color(if slide_sel {
-                                Color32::from_rgb(251, 146, 60)
-                            } else {
-                                Color32::from_rgb(203, 213, 225)
-                            }),
-                    )
-                    .clicked()
-                    {
-                        self.active = ActiveTab::SlideBreak;
-                        self.last_editor = SuiteKind::SlideBreak;
-                        self.home.active_export_kind = SuiteKind::SlideBreak;
-                    }
-
-                    h.separator();
-
-                    let btn_color = Color32::from_rgb(226, 232, 240);
-                    if h.button(RichText::new("Open").color(btn_color)).clicked() {
-                        android_saf_bridge::launch_open_picker(
-                            match self.active {
-                                ActiveTab::EclipseBreak => APP_ECLIPSE_BREAK,
-                                ActiveTab::SlideBreak => APP_SLIDE_BREAK,
-                                ActiveTab::DocBreak => APP_DOC_BREAK,
-                                ActiveTab::Home => -1,
-                            },
-                            "document",
-                            0,
-                        );
-                    }
-                    if h.button(RichText::new("Export PDF").color(btn_color)).clicked() {
-                        self.home.active_export_kind = if self.active == ActiveTab::Home {
-                            self.last_editor
+                bar.horizontal(|h| {
+                    let home_btn = egui::Button::new(
+                        RichText::new("🏠  Home").strong().color(if self.show_home {
+                            Color32::WHITE
                         } else {
-                            self.active.to_kind()
+                            Color32::from_rgb(203, 213, 225)
+                        }),
+                    )
+                    .fill(if self.show_home {
+                        Color32::from_rgb(37, 99, 235)
+                    } else {
+                        Color32::from_rgb(24, 33, 56)
+                    })
+                    .corner_radius(CornerRadius::same(14));
+                    if h.add(home_btn).clicked() {
+                        self.show_home = true;
+                        self.context_menu_pos = None;
+                    }
+
+                    h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                        let btn_col = Color32::from_rgb(226, 232, 240);
+                        let kbd_label = if self.touch_keyboard_locked { "🔒 Kbd" } else { "🔓 Kbd" };
+                        let kbd_fill = if self.touch_keyboard_locked {
+                            Color32::from_rgb(153, 27, 27)
+                        } else {
+                            Color32::from_rgb(30, 41, 59)
                         };
-                        self.home.section = HomeSection::ExportPrint;
-                        self.active = ActiveTab::Home;
-                    }
-                    if h.button(RichText::new("A-").color(btn_color)).clicked() {
-                        self.ui_zoom = (self.ui_zoom - 0.1).clamp(0.65, 1.6);
-                    }
-                    if h.button(RichText::new("A+").color(btn_color)).clicked() {
-                        self.ui_zoom = (self.ui_zoom + 0.1).clamp(0.65, 1.6);
-                    }
-                    if h.button(RichText::new("Keyboard").color(btn_color)).clicked() {
-                        self.android_app.show_soft_input(true);
-                    }
+                        if rt.add(egui::Button::new(RichText::new(kbd_label).size(12.0).color(Color32::WHITE)).fill(kbd_fill).corner_radius(CornerRadius::same(12))).clicked() {
+                            self.touch_keyboard_locked = !self.touch_keyboard_locked;
+                            if self.touch_keyboard_locked {
+                                self.android_app.hide_soft_input(true);
+                            } else {
+                                self.android_app.show_soft_input(true);
+                            }
+                        }
+                        let draw_fill = if self.draw_mode_active {
+                            Color32::from_rgb(217, 119, 6)
+                        } else {
+                            Color32::from_rgb(30, 41, 59)
+                        };
+                        if rt.add(egui::Button::new(RichText::new("Draw").size(12.0).color(Color32::WHITE)).fill(draw_fill).corner_radius(CornerRadius::same(10))).clicked() {
+                            self.draw_mode_active = !self.draw_mode_active;
+                        }
+                        if rt.add(egui::Button::new(RichText::new("A+").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            self.pending_canvas_zoom = Some(1.12);
+                        }
+                        if rt.add(egui::Button::new(RichText::new("A-").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            self.pending_canvas_zoom = Some(0.88);
+                        }
+                        if rt.add(egui::Button::new(RichText::new("PDF").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            if let Some(idx) = self.active_tab_idx {
+                                if let Some(t) = self.tabs.get(idx) {
+                                    self.home.active_export_kind = t.kind;
+                                    self.home.active_doc_name = t.title.clone();
+                                }
+                            }
+                            self.home.section = HomeSection::ExportPrint;
+                            self.show_home = true;
+                        }
+                        if rt.add(egui::Button::new(RichText::new("Open").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            if self.tabs.len() >= MAX_TABS {
+                                self.home.status_banner = Some(format!(
+                                    "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
+                                ));
+                                self.show_home = true;
+                            } else {
+                                android_saf_bridge::launch_open_picker(-1, "document", 0);
+                            }
+                        }
+
+                        rt.with_layout(Layout::left_to_right(Align::Center), |mid| {
+                            ScrollArea::horizontal().id_salt("ob_pill_tab_strip").show(mid, |strip| {
+                                strip.horizontal(|th| {
+                                    th.spacing_mut().item_spacing.x = 6.0;
+                                    if self.tabs.is_empty() {
+                                        for (kind, lbl) in [
+                                            (SuiteKind::DocBreak, "W  + Doc"),
+                                            (SuiteKind::EclipseBreak, "X  + Sheet"),
+                                            (SuiteKind::SlideBreak, "P  + Slide"),
+                                        ] {
+                                            let (_, col) = kind.badge();
+                                            if th.add(egui::Button::new(RichText::new(lbl).size(12.0).strong().color(col)).corner_radius(CornerRadius::same(14))).clicked() {
+                                                let name = format!("Document.{}", kind.ext());
+                                                self.open_new_tab(kind, name, Some("blank"), false, th.ctx());
+                                            }
+                                        }
+                                    } else {
+                                        for i in 0..self.tabs.len() {
+                                            let tab_id = self.tabs[i].id;
+                                            let tab_kind = self.tabs[i].kind;
+                                            let tab_title = self.tabs[i].title.clone();
+                                            let is_active = !self.show_home && self.active_tab_idx == Some(i);
+                                            let (badge, badge_col) = tab_kind.badge();
+                                            let fill = if is_active {
+                                                Color32::from_rgb(23, 37, 84)
+                                            } else {
+                                                Color32::from_rgb(20, 28, 48)
+                                            };
+                                            let stroke = if is_active {
+                                                Stroke::new(1.2, badge_col)
+                                            } else {
+                                                Stroke::new(1.0, Color32::from_rgb(42, 56, 88))
+                                            };
+                                            let resp = egui::Frame::new()
+                                                .fill(fill)
+                                                .stroke(stroke)
+                                                .corner_radius(CornerRadius::same(16))
+                                                .inner_margin(Margin::symmetric(10, 4))
+                                                .show(th, |pill| {
+                                                    pill.horizontal(|ph| {
+                                                        ph.label(RichText::new(badge).strong().size(12.0).color(badge_col));
+                                                        if ph.add(egui::Button::new(RichText::new(&tab_title).size(12.0).color(Color32::WHITE)).frame(false)).clicked() {
+                                                            self.active_tab_idx = Some(i);
+                                                            self.show_home = false;
+                                                            self.context_menu_pos = None;
+                                                            self.home.active_export_kind = tab_kind;
+                                                            self.home.active_doc_name = tab_title.clone();
+                                                        }
+                                                        if ph.add(egui::Button::new(RichText::new("×").size(13.0).color(Color32::from_rgb(148, 163, 184))).frame(false)).clicked() {
+                                                            close_idx = Some(i);
+                                                        }
+                                                    });
+                                                })
+                                                .response
+                                                .interact(egui::Sense::click_and_drag());
+                                            if resp.clicked() {
+                                                self.active_tab_idx = Some(i);
+                                                self.show_home = false;
+                                                self.context_menu_pos = None;
+                                                self.home.active_export_kind = tab_kind;
+                                                self.home.active_doc_name = tab_title.clone();
+                                            }
+                                            if resp.drag_started() {
+                                                self.dragging_tab_id = Some(tab_id);
+                                            }
+                                            if self.dragging_tab_id == Some(tab_id) && resp.dragged() {
+                                                let dx = resp.drag_delta().x;
+                                                if dx > 18.0 && i + 1 < self.tabs.len() {
+                                                    swap_pair = Some((i, i + 1));
+                                                } else if dx < -18.0 && i > 0 {
+                                                    swap_pair = Some((i, i - 1));
+                                                }
+                                            }
+                                            if resp.drag_stopped() && self.dragging_tab_id == Some(tab_id) {
+                                                self.dragging_tab_id = None;
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                    });
                 });
+
+                bar.style_mut().visuals = prev_vis;
+
+                if let Some((a, b)) = swap_pair {
+                    self.tabs.swap(a, b);
+                    if self.active_tab_idx == Some(a) {
+                        self.active_tab_idx = Some(b);
+                    } else if self.active_tab_idx == Some(b) {
+                        self.active_tab_idx = Some(a);
+                    }
+                }
+                if let Some(ci) = close_idx {
+                    self.close_tab(ci);
+                }
             });
 
-        match self.active {
-            ActiveTab::Home => {
-                let act = self.home.ui(ui);
-                match act {
-                    HomeAction::OpenLibraryDoc { doc, bytes } => {
-                        self.open_bytes_in_suite(doc.kind, doc.name, bytes);
-                    }
-                    HomeAction::RestoreRecovery { kind, name, bytes } => {
-                        self.open_bytes_in_suite(kind, name, bytes);
-                    }
-                    other => self.handle_home_action(other, ui.ctx()),
-                }
+        if self.touch_keyboard_locked && !self.show_home {
+            self.android_app.hide_soft_input(true);
+        }
+
+        if self.show_home || self.active_tab_idx.is_none() {
+            let act = self.home.ui(ui);
+            self.handle_home_action(act, ui.ctx());
+        } else if let Some(tab) = self.active_tab_mut() {
+            match &mut tab.engine {
+                TabEngine::Word(w, _, _) => w.ui(ui),
+                TabEngine::Sheet(s, _, _) => s.ui(ui),
+                TabEngine::Slide(d, _, _) => d.ui(ui),
             }
-            ActiveTab::DocBreak => self.word.ui(ui),
-            ActiveTab::EclipseBreak => self.sheet.ui(ui),
-            ActiveTab::SlideBreak => self.slide.ui(ui),
+            self.render_context_mini_bar(ui.ctx());
         }
         ensure_unified_fonts(ui.ctx(), &self.unified_fonts);
     }

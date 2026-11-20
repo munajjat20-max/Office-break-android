@@ -4,7 +4,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{Color32, CornerRadius, Margin, RichText, ScrollArea, Stroke, Ui, vec2};
+use egui::{
+    Align, Color32, CornerRadius, Layout, Margin, RichText, ScrollArea, Stroke, Ui, Visuals, vec2,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::android_saf_bridge;
@@ -42,6 +44,13 @@ impl SuiteKind {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum AppThemeChoice {
+    Light,
+    Dark,
+    Amoled,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HomeSection {
     MyDocuments,
@@ -50,7 +59,6 @@ pub enum HomeSection {
     Recover,
     Info,
     ExportPrint,
-    Options,
     About,
 }
 
@@ -85,7 +93,12 @@ pub struct SuiteOptions {
     pub user_name: String,
     pub initials: String,
     pub start_on_home: bool,
-    pub ui_zoom: f32,
+    pub autosave_projects: bool,
+    pub amoled_mode: bool,
+    pub reduce_glass: bool,
+    pub doc_theme: AppThemeChoice,
+    pub slide_theme: AppThemeChoice,
+    pub sheet_theme: AppThemeChoice,
 }
 
 impl Default for SuiteOptions {
@@ -94,7 +107,12 @@ impl Default for SuiteOptions {
             user_name: "Office Break User".into(),
             initials: "OB".into(),
             start_on_home: true,
-            ui_zoom: 1.0,
+            autosave_projects: true,
+            amoled_mode: false,
+            reduce_glass: false,
+            doc_theme: AppThemeChoice::Dark,
+            slide_theme: AppThemeChoice::Dark,
+            sheet_theme: AppThemeChoice::Dark,
         }
     }
 }
@@ -107,35 +125,47 @@ pub struct TemplateDef {
     pub default_name: &'static str,
     pub param: &'static str,
     pub is_theme: bool,
+    pub accent: Color32,
 }
 
 pub const ALL_TEMPLATES: &[TemplateDef] = &[
-    // Doc Break (5)
-    TemplateDef { id: "doc_blank", kind: SuiteKind::DocBreak, title: "Blank Document", subtitle: "Clean empty Word document", default_name: "Document.docx", param: "blank", is_theme: false },
-    TemplateDef { id: "doc_sample", kind: SuiteKind::DocBreak, title: "Studio Handbook", subtitle: "Team operating guide & checklist", default_name: "Studio Handbook.docx", param: "sample", is_theme: false },
-    TemplateDef { id: "doc_letter", kind: SuiteKind::DocBreak, title: "Business Letter", subtitle: "Formal business correspondence", default_name: "Business Letter.docx", param: "letter", is_theme: false },
-    TemplateDef { id: "doc_resume", kind: SuiteKind::DocBreak, title: "Modern Résumé", subtitle: "Modern curriculum vitae layout", default_name: "Modern Resume.docx", param: "resume", is_theme: false },
-    TemplateDef { id: "doc_report", kind: SuiteKind::DocBreak, title: "Executive Report", subtitle: "Executive spec & analysis report", default_name: "Executive Report.docx", param: "report", is_theme: false },
-    // Eclipse Break (4)
-    TemplateDef { id: "sheet_blank", kind: SuiteKind::EclipseBreak, title: "Blank Workbook", subtitle: "Empty calculation grid", default_name: "Workbook.xlsx", param: "blank", is_theme: false },
-    TemplateDef { id: "sheet_budget", kind: SuiteKind::EclipseBreak, title: "Household Budget", subtitle: "Monthly expenses & formulas", default_name: "Household Budget.xlsx", param: "budget", is_theme: false },
-    TemplateDef { id: "sheet_sales", kind: SuiteKind::EclipseBreak, title: "Quarterly Sales", subtitle: "Regional Q1–Q4 revenue tracker", default_name: "Quarterly Sales.xlsx", param: "sales", is_theme: false },
-    TemplateDef { id: "sheet_grades", kind: SuiteKind::EclipseBreak, title: "Gradebook", subtitle: "Student scores & averages", default_name: "Gradebook.xlsx", param: "grades", is_theme: false },
-    // Slide Break (9)
-    TemplateDef { id: "slide_blank", kind: SuiteKind::SlideBreak, title: "Blank Presentation", subtitle: "Clean 16:9 widescreen slide", default_name: "Presentation.pptx", param: "", is_theme: false },
-    TemplateDef { id: "slide_deckcraft", kind: SuiteKind::SlideBreak, title: "DeckCraft", subtitle: "Classic crisp presentation theme", default_name: "DeckCraft.pptx", param: "DeckCraft", is_theme: true },
-    TemplateDef { id: "slide_harbor", kind: SuiteKind::SlideBreak, title: "Harbor", subtitle: "Cool slate & teal palette", default_name: "Harbor.pptx", param: "Harbor", is_theme: true },
-    TemplateDef { id: "slide_ember", kind: SuiteKind::SlideBreak, title: "Ember", subtitle: "Warm terracotta & amber theme", default_name: "Ember.pptx", param: "Ember", is_theme: true },
-    TemplateDef { id: "slide_meadow", kind: SuiteKind::SlideBreak, title: "Meadow", subtitle: "Fresh botanical green theme", default_name: "Meadow.pptx", param: "Meadow", is_theme: true },
-    TemplateDef { id: "slide_nocturne", kind: SuiteKind::SlideBreak, title: "Nocturne", subtitle: "High-contrast dark keynote theme", default_name: "Nocturne.pptx", param: "Nocturne", is_theme: true },
-    TemplateDef { id: "slide_briefing", kind: SuiteKind::SlideBreak, title: "Briefing", subtitle: "Executive status deck", default_name: "Briefing.pptx", param: "Briefing", is_theme: false },
-    TemplateDef { id: "slide_lesson", kind: SuiteKind::SlideBreak, title: "Lesson", subtitle: "Structured lecture deck", default_name: "Lesson.pptx", param: "Lesson", is_theme: false },
-    TemplateDef { id: "slide_pitch", kind: SuiteKind::SlideBreak, title: "Pitch", subtitle: "Startup & product pitch deck", default_name: "Pitch.pptx", param: "Pitch", is_theme: false },
+    TemplateDef { id: "doc_blank", kind: SuiteKind::DocBreak, title: "Blank Document", subtitle: "Clean empty Word document", default_name: "Document.docx", param: "blank", is_theme: false, accent: Color32::from_rgb(59, 130, 246) },
+    TemplateDef { id: "doc_sample", kind: SuiteKind::DocBreak, title: "Studio Handbook", subtitle: "Team operating guide & checklist", default_name: "Studio Handbook.docx", param: "sample", is_theme: false, accent: Color32::from_rgb(96, 165, 250) },
+    TemplateDef { id: "doc_letter", kind: SuiteKind::DocBreak, title: "Business Letter", subtitle: "Formal business correspondence", default_name: "Business Letter.docx", param: "letter", is_theme: false, accent: Color32::from_rgb(56, 189, 248) },
+    TemplateDef { id: "doc_resume", kind: SuiteKind::DocBreak, title: "Modern Résumé", subtitle: "Modern curriculum vitae layout", default_name: "Modern Resume.docx", param: "resume", is_theme: false, accent: Color32::from_rgb(129, 140, 248) },
+    TemplateDef { id: "doc_report", kind: SuiteKind::DocBreak, title: "Executive Report", subtitle: "Executive spec & analysis report", default_name: "Executive Report.docx", param: "report", is_theme: false, accent: Color32::from_rgb(37, 99, 235) },
+    TemplateDef { id: "sheet_blank", kind: SuiteKind::EclipseBreak, title: "Blank Workbook", subtitle: "Empty calculation grid", default_name: "Workbook.xlsx", param: "blank", is_theme: false, accent: Color32::from_rgb(16, 185, 129) },
+    TemplateDef { id: "sheet_budget", kind: SuiteKind::EclipseBreak, title: "Household Budget", subtitle: "Monthly expenses & formulas", default_name: "Household Budget.xlsx", param: "budget", is_theme: false, accent: Color32::from_rgb(52, 211, 153) },
+    TemplateDef { id: "sheet_sales", kind: SuiteKind::EclipseBreak, title: "Quarterly Sales", subtitle: "Regional Q1–Q4 revenue tracker", default_name: "Quarterly Sales.xlsx", param: "sales", is_theme: false, accent: Color32::from_rgb(5, 150, 105) },
+    TemplateDef { id: "sheet_grades", kind: SuiteKind::EclipseBreak, title: "Gradebook", subtitle: "Student scores & averages", default_name: "Gradebook.xlsx", param: "grades", is_theme: false, accent: Color32::from_rgb(20, 184, 166) },
+    TemplateDef { id: "slide_blank", kind: SuiteKind::SlideBreak, title: "Blank Presentation", subtitle: "Clean 16:9 widescreen slide", default_name: "Presentation.pptx", param: "", is_theme: false, accent: Color32::from_rgb(249, 115, 22) },
+    TemplateDef { id: "slide_deckcraft", kind: SuiteKind::SlideBreak, title: "DeckCraft", subtitle: "Classic crisp presentation theme", default_name: "DeckCraft.pptx", param: "DeckCraft", is_theme: true, accent: Color32::from_rgb(251, 146, 60) },
+    TemplateDef { id: "slide_harbor", kind: SuiteKind::SlideBreak, title: "Harbor", subtitle: "Cool slate & teal palette", default_name: "Harbor.pptx", param: "Harbor", is_theme: true, accent: Color32::from_rgb(45, 212, 191) },
+    TemplateDef { id: "slide_ember", kind: SuiteKind::SlideBreak, title: "Ember", subtitle: "Warm terracotta & amber theme", default_name: "Ember.pptx", param: "Ember", is_theme: true, accent: Color32::from_rgb(245, 158, 11) },
+    TemplateDef { id: "slide_meadow", kind: SuiteKind::SlideBreak, title: "Meadow", subtitle: "Fresh botanical green theme", default_name: "Meadow.pptx", param: "Meadow", is_theme: true, accent: Color32::from_rgb(34, 197, 94) },
+    TemplateDef { id: "slide_nocturne", kind: SuiteKind::SlideBreak, title: "Nocturne", subtitle: "High-contrast dark keynote theme", default_name: "Nocturne.pptx", param: "Nocturne", is_theme: true, accent: Color32::from_rgb(168, 85, 247) },
+    TemplateDef { id: "slide_briefing", kind: SuiteKind::SlideBreak, title: "Briefing", subtitle: "Executive status deck", default_name: "Briefing.pptx", param: "Briefing", is_theme: false, accent: Color32::from_rgb(56, 189, 248) },
+    TemplateDef { id: "slide_lesson", kind: SuiteKind::SlideBreak, title: "Lesson", subtitle: "Structured lecture deck", default_name: "Lesson.pptx", param: "Lesson", is_theme: false, accent: Color32::from_rgb(234, 179, 8) },
+    TemplateDef { id: "slide_pitch", kind: SuiteKind::SlideBreak, title: "Pitch", subtitle: "Startup & product pitch deck", default_name: "Pitch.pptx", param: "Pitch", is_theme: false, accent: Color32::from_rgb(244, 63, 94) },
 ];
 
-pub const ALL_TAGS: &[&str] = &[
-    "General", "Personal", "Work", "Life", "Study", "Projects", "Urgent",
+pub const ALL_TAGS: &[(&str, Color32)] = &[
+    ("General", Color32::from_rgb(148, 163, 184)),
+    ("Personal", Color32::from_rgb(239, 68, 68)),
+    ("Work", Color32::from_rgb(249, 115, 22)),
+    ("Life", Color32::from_rgb(234, 179, 8)),
+    ("Study", Color32::from_rgb(34, 197, 94)),
+    ("Projects", Color32::from_rgb(56, 189, 248)),
+    ("Urgent", Color32::from_rgb(168, 85, 247)),
 ];
+
+fn tag_color(tag: &str) -> Color32 {
+    ALL_TAGS
+        .iter()
+        .find(|(name, _)| *name == tag)
+        .map(|(_, col)| *col)
+        .unwrap_or(Color32::from_rgb(148, 163, 184))
+}
 
 pub enum HomeAction {
     None,
@@ -170,8 +200,6 @@ pub enum HomeAction {
         keywords: String,
         category: String,
     },
-    ApplyUserOptions(SuiteOptions),
-    SwitchToEditor(SuiteKind),
     RestoreRecovery {
         kind: SuiteKind,
         name: String,
@@ -188,6 +216,8 @@ pub struct UnifiedHomeState {
     pub sort_order: SortOrder,
     pub docs: Vec<LibraryDoc>,
     pub options: SuiteOptions,
+    pub show_create_modal: bool,
+    pub show_settings_modal: bool,
     pub active_export_kind: SuiteKind,
     pub active_doc_name: String,
     pub prop_title: String,
@@ -228,6 +258,8 @@ impl UnifiedHomeState {
             docs,
             prop_author: options.user_name.clone(),
             options,
+            show_create_modal: false,
+            show_settings_modal: false,
             active_export_kind: SuiteKind::DocBreak,
             active_doc_name: "Document.docx".into(),
             prop_title: String::new(),
@@ -240,6 +272,33 @@ impl UnifiedHomeState {
             status_banner: None,
             data_dir,
         }
+    }
+
+    pub fn has_open_modal(&self) -> bool {
+        self.delete_target.is_some()
+            || self.rename_target.is_some()
+            || self.show_create_modal
+            || self.show_settings_modal
+    }
+
+    pub fn close_top_modal(&mut self) -> bool {
+        if self.delete_target.is_some() {
+            self.delete_target = None;
+            return true;
+        }
+        if self.rename_target.is_some() {
+            self.rename_target = None;
+            return true;
+        }
+        if self.show_create_modal {
+            self.show_create_modal = false;
+            return true;
+        }
+        if self.show_settings_modal {
+            self.show_settings_modal = false;
+            return true;
+        }
+        false
     }
 
     pub fn save_index(&self) {
@@ -261,7 +320,13 @@ impl UnifiedHomeState {
             .unwrap_or(0);
         let safe_name = name
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == ' ' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == ' ' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect::<String>();
         let id = format!("doc_{now}_{}", self.docs.len() + 1);
         let rel = format!("library/{id}_{safe_name}");
@@ -297,177 +362,492 @@ impl UnifiedHomeState {
             SuiteKind::EclipseBreak => "autosave_sheet.xlsx",
             SuiteKind::SlideBreak => "autosave_slide.pptx",
         };
-        let path = self.data_dir.join("recovery").join(fname);
-        let _ = fs::write(path, bytes);
-        let meta_path = self.data_dir.join("recovery").join(format!("{fname}.meta"));
-        let _ = fs::write(meta_path, name);
+        let _ = fs::write(self.data_dir.join("recovery").join(fname), bytes);
+        let _ = fs::write(self.data_dir.join("recovery").join(format!("{fname}.meta")), name);
+    }
+
+    fn apply_dark_hub_visuals(ui: &mut Ui, amoled: bool) {
+        let mut vis = Visuals::dark();
+        vis.panel_fill = if amoled { Color32::BLACK } else { Color32::from_rgb(10, 15, 28) };
+        vis.window_fill = if amoled { Color32::from_rgb(8, 10, 16) } else { Color32::from_rgb(17, 24, 39) };
+        vis.window_stroke = Stroke::new(1.0, Color32::from_rgb(45, 58, 86));
+        vis.extreme_bg_color = Color32::from_rgb(15, 23, 42);
+        vis.selection.bg_fill = Color32::from_rgb(30, 58, 138);
+        vis.selection.stroke = Stroke::new(1.0, Color32::from_rgb(59, 130, 246));
+        vis.widgets.inactive.bg_fill = Color32::from_rgb(24, 33, 56);
+        vis.widgets.inactive.weak_bg_fill = Color32::from_rgb(24, 33, 56);
+        vis.widgets.hovered.bg_fill = Color32::from_rgb(30, 41, 70);
+        vis.widgets.hovered.weak_bg_fill = Color32::from_rgb(30, 41, 70);
+        ui.style_mut().visuals = vis;
+    }
+
+    fn sidebar_row(
+        ui: &mut Ui,
+        label: &str,
+        badge_opt: Option<(&str, Color32)>,
+        count_opt: Option<usize>,
+        active: bool,
+    ) -> bool {
+        let fill = if active {
+            Color32::from_rgb(23, 37, 84)
+        } else {
+            Color32::TRANSPARENT
+        };
+        let stroke = if active {
+            Stroke::new(1.0, Color32::from_rgb(59, 130, 246))
+        } else {
+            Stroke::NONE
+        };
+        let text_col = if active {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(203, 213, 225)
+        };
+        let resp = egui::Frame::new()
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 7))
+            .show(ui, |r| {
+                r.set_width(r.available_width());
+                r.horizontal(|h| {
+                    if let Some((b_txt, b_col)) = badge_opt {
+                        h.label(RichText::new(b_txt).strong().color(b_col));
+                    }
+                    h.label(RichText::new(label).size(13.5).color(text_col));
+                    if let Some(cnt) = count_opt {
+                        h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(30, 41, 59))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(7, 2))
+                                .show(rt, |p| {
+                                    p.label(RichText::new(cnt.to_string()).size(11.0).color(Color32::from_rgb(148, 163, 184)));
+                                });
+                        });
+                    }
+                });
+            })
+            .response
+            .interact(egui::Sense::click());
+        resp.clicked()
+    }
+
+    fn theme_selector(ui: &mut Ui, value: &mut AppThemeChoice) -> bool {
+        let mut changed = false;
+        ui.horizontal(|h| {
+            for (choice, lbl) in [
+                (AppThemeChoice::Light, "Light"),
+                (AppThemeChoice::Dark, "Dark"),
+                (AppThemeChoice::Amoled, "AMOLED"),
+            ] {
+                let sel = *value == choice;
+                let btn = egui::Button::new(
+                    RichText::new(lbl).size(12.0).color(if sel { Color32::WHITE } else { Color32::from_rgb(148, 163, 184) }),
+                )
+                .fill(if sel { Color32::from_rgb(59, 130, 246) } else { Color32::from_rgb(24, 33, 56) })
+                .corner_radius(CornerRadius::same(6));
+                if h.add(btn).clicked() {
+                    *value = choice;
+                    changed = true;
+                }
+            }
+        });
+        changed
     }
 
     pub fn ui(&mut self, ui: &mut Ui) -> HomeAction {
         let mut action = HomeAction::None;
+        let prev_visuals = ui.style().visuals.clone();
+        let amoled = self.options.amoled_mode;
+        Self::apply_dark_hub_visuals(ui, amoled);
 
-        let bg_main = Color32::from_rgb(13, 18, 32);
-        let bg_sidebar = Color32::from_rgb(17, 24, 42);
-        let bg_card = Color32::from_rgb(24, 33, 56);
-        let border_col = Color32::from_rgb(42, 56, 88);
+        let bg_main = if amoled { Color32::BLACK } else { Color32::from_rgb(11, 16, 30) };
+        let bg_sidebar = if amoled { Color32::from_rgb(6, 8, 14) } else { Color32::from_rgb(15, 22, 39) };
+        let bg_card = if amoled { Color32::from_rgb(14, 18, 28) } else { Color32::from_rgb(21, 30, 52) };
+        let border_col = Color32::from_rgb(38, 52, 84);
         let text_main = Color32::from_rgb(241, 245, 249);
         let text_dim = Color32::from_rgb(148, 163, 184);
         let accent_blue = Color32::from_rgb(59, 130, 246);
 
-        egui::Frame::new()
-            .fill(bg_main)
-            .inner_margin(Margin::same(0))
-            .show(ui, |ui| {
-                ui.horizontal_top(|row| {
-                    let full_h = row.available_height();
-                    // Left Sidebar
-                    egui::Frame::new()
-                        .fill(bg_sidebar)
-                        .stroke(Stroke::new(1.0, border_col))
-                        .inner_margin(Margin::same(12))
-                        .show(row, |side| {
-                            side.set_width(220.0);
-                            side.set_min_height(full_h);
-                            ScrollArea::vertical().id_salt("home_sidebar").show(side, |s| {
-                                s.horizontal(|hdr| {
-                                    hdr.label(RichText::new("Office Break").size(18.0).strong().color(text_main));
-                                    hdr.label(RichText::new("v3.1.0").size(11.0).color(accent_blue));
-                                });
-                                s.add_space(10.0);
-
-                                let create_btn = egui::Button::new(
-                                    RichText::new("+  Create Blank Doc").strong().color(Color32::WHITE),
-                                )
-                                .fill(accent_blue)
-                                .min_size(vec2(196.0, 34.0))
-                                .corner_radius(CornerRadius::same(8));
-                                if s.add(create_btn).clicked() {
-                                    action = HomeAction::LaunchTemplate {
-                                        kind: SuiteKind::DocBreak,
-                                        param: "blank",
-                                        is_theme: false,
-                                        title: "Document.docx".into(),
-                                    };
-                                }
-                                s.add_space(12.0);
-
-                                self.nav_item(s, "My documents", self.docs.len().to_string(), self.section == HomeSection::MyDocuments && self.module_filter.is_none() && self.tag_filter.is_none(), || {}, |me| {
-                                    me.section = HomeSection::MyDocuments;
-                                    me.module_filter = None;
-                                    me.tag_filter = None;
-                                });
-                                let fav_count = self.docs.iter().filter(|d| d.pinned).count();
-                                self.nav_item(s, "Recent documents", String::new(), self.section == HomeSection::Recent, || {}, |me| {
-                                    me.section = HomeSection::Recent;
-                                    me.module_filter = None;
-                                    me.tag_filter = None;
-                                });
-                                self.nav_item(s, "Favorites (Pinned)", fav_count.to_string(), self.section == HomeSection::Favorites, || {}, |me| {
-                                    me.section = HomeSection::Favorites;
-                                    me.module_filter = None;
-                                    me.tag_filter = None;
-                                });
-                                self.nav_item(s, "Recover unsaved", String::new(), self.section == HomeSection::Recover, || {}, |me| {
-                                    me.section = HomeSection::Recover;
-                                });
-
-                                s.add_space(14.0);
-                                s.label(RichText::new("SUITE MODULES").size(11.0).strong().color(text_dim));
-                                s.add_space(4.0);
-                                for kind in [SuiteKind::DocBreak, SuiteKind::EclipseBreak, SuiteKind::SlideBreak] {
-                                    let cnt = self.docs.iter().filter(|d| d.kind == kind).count();
-                                    let active = self.section == HomeSection::MyDocuments && self.module_filter == Some(kind);
-                                    let (badge, _) = kind.badge();
-                                    let label = format!("{badge}  {}", kind.label());
-                                    if s.selectable_label(active, RichText::new(format!("{label} ({cnt})")).color(text_main)).clicked() {
-                                        self.section = HomeSection::MyDocuments;
-                                        self.module_filter = Some(kind);
-                                        self.tag_filter = None;
-                                    }
-                                }
-
-                                s.add_space(14.0);
-                                s.label(RichText::new("TAGS").size(11.0).strong().color(text_dim));
-                                s.add_space(4.0);
-                                for tag in ALL_TAGS {
-                                    let active = self.section == HomeSection::MyDocuments && self.tag_filter.as_deref() == Some(*tag);
-                                    if s.selectable_label(active, RichText::new(format!("•  {tag}")).color(text_main)).clicked() {
-                                        self.section = HomeSection::MyDocuments;
-                                        self.tag_filter = Some((*tag).to_string());
-                                        self.module_filter = None;
-                                    }
-                                }
-
-                                s.add_space(16.0);
-                                s.separator();
-                                s.add_space(8.0);
-                                s.label(RichText::new("DOCUMENT TOOLS").size(11.0).strong().color(text_dim));
-                                s.add_space(4.0);
-                                if s.selectable_label(self.section == HomeSection::ExportPrint, RichText::new("Export & Print (PDF...)").color(text_main)).clicked() {
-                                    self.section = HomeSection::ExportPrint;
-                                }
-                                if s.selectable_label(self.section == HomeSection::Info, RichText::new("Info & Protect").color(text_main)).clicked() {
-                                    self.section = HomeSection::Info;
-                                }
-                                if s.selectable_label(self.section == HomeSection::Options, RichText::new("Options / Settings").color(text_main)).clicked() {
-                                    self.section = HomeSection::Options;
-                                }
-                                if s.selectable_label(self.section == HomeSection::About, RichText::new("About & Licenses").color(text_main)).clicked() {
-                                    self.section = HomeSection::About;
-                                }
+        // Left Sidebar
+        egui::Panel::left("ob_home_sidebar")
+            .exact_size(236.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::NONE
+                    .fill(bg_sidebar)
+                    .stroke(Stroke::new(1.0, border_col))
+                    .inner_margin(Margin::same(14)),
+            )
+            .show(ui, |side| {
+                ScrollArea::vertical().id_salt("home_sidebar_scroll").show(side, |s| {
+                    s.horizontal(|hdr| {
+                        hdr.label(RichText::new("Office Break").size(18.0).strong().color(text_main));
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(30, 41, 59))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::symmetric(7, 2))
+                            .show(hdr, |pill| {
+                                pill.label(RichText::new("v3.3.0").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
+                        hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
+                                self.show_settings_modal = true;
+                            }
                         });
+                    });
+                    s.add_space(12.0);
 
-                    // Main Right Workspace
-                    egui::Frame::new()
-                        .fill(bg_main)
-                        .inner_margin(Margin::same(18))
-                        .show(row, |main| {
-                            main.set_min_height(full_h);
-                            ScrollArea::vertical().id_salt("home_main").show(main, |ui| {
-                                if let Some(msg) = self.status_banner.clone() {
-                                    egui::Frame::new()
-                                        .fill(Color32::from_rgb(20, 45, 82))
-                                        .stroke(Stroke::new(1.0, accent_blue))
-                                        .corner_radius(CornerRadius::same(8))
-                                        .inner_margin(Margin::symmetric(12, 8))
-                                        .show(ui, |b| {
-                                            b.horizontal(|h| {
-                                                h.label(RichText::new(msg).color(text_main));
-                                                if h.small_button("Dismiss").clicked() {
-                                                    self.status_banner = None;
-                                                }
-                                            });
-                                        });
-                                    ui.add_space(10.0);
-                                }
+                    let create_btn = egui::Button::new(
+                        RichText::new("+  Create").size(14.0).strong().color(Color32::WHITE),
+                    )
+                    .fill(accent_blue)
+                    .min_size(vec2(s.available_width(), 38.0))
+                    .corner_radius(CornerRadius::same(10));
+                    if s.add(create_btn).clicked() {
+                        self.show_create_modal = true;
+                    }
+                    s.add_space(14.0);
 
-                                match self.section {
-                                    HomeSection::MyDocuments | HomeSection::Recent | HomeSection::Favorites => {
-                                        action = self.render_documents_and_templates(ui, bg_card, border_col, text_main, text_dim, accent_blue);
-                                    }
-                                    HomeSection::ExportPrint => {
-                                        action = self.render_export_print(ui, bg_card, border_col, text_main, text_dim, accent_blue);
-                                    }
-                                    HomeSection::Info => {
-                                        action = self.render_info_protect(ui, bg_card, border_col, text_main, text_dim, accent_blue);
-                                    }
-                                    HomeSection::Recover => {
-                                        action = self.render_recover(ui, bg_card, border_col, text_main, text_dim);
-                                    }
-                                    HomeSection::Options => {
-                                        action = self.render_options(ui, bg_card, border_col, text_main, text_dim, accent_blue);
-                                    }
-                                    HomeSection::About => {
-                                        self.render_about(ui, bg_card, border_col, text_main, text_dim, accent_blue);
-                                    }
-                                }
-                            });
-                        });
+                    if Self::sidebar_row(
+                        s,
+                        "My documents",
+                        None,
+                        Some(self.docs.len()),
+                        self.section == HomeSection::MyDocuments && self.module_filter.is_none() && self.tag_filter.is_none(),
+                    ) {
+                        self.section = HomeSection::MyDocuments;
+                        self.module_filter = None;
+                        self.tag_filter = None;
+                    }
+                    if Self::sidebar_row(s, "Recent documents", None, None, self.section == HomeSection::Recent) {
+                        self.section = HomeSection::Recent;
+                        self.module_filter = None;
+                        self.tag_filter = None;
+                    }
+                    let fav_count = self.docs.iter().filter(|d| d.pinned).count();
+                    if Self::sidebar_row(s, "Favorites (Pinned)", None, Some(fav_count), self.section == HomeSection::Favorites) {
+                        self.section = HomeSection::Favorites;
+                        self.module_filter = None;
+                        self.tag_filter = None;
+                    }
+                    if Self::sidebar_row(s, "Recover unsaved", None, None, self.section == HomeSection::Recover) {
+                        self.section = HomeSection::Recover;
+                    }
+
+                    s.add_space(16.0);
+                    s.label(RichText::new("SUITE MODULES").size(11.0).strong().color(text_dim));
+                    s.add_space(6.0);
+                    for (kind, sub_label) in [
+                        (SuiteKind::DocBreak, "Doc Break (Word)"),
+                        (SuiteKind::EclipseBreak, "Eclipse Break (Excel)"),
+                        (SuiteKind::SlideBreak, "Slide Break (PowerPoint)"),
+                    ] {
+                        let cnt = self.docs.iter().filter(|d| d.kind == kind).count();
+                        let active = self.section == HomeSection::MyDocuments && self.module_filter == Some(kind);
+                        if Self::sidebar_row(s, sub_label, Some(kind.badge()), Some(cnt), active) {
+                            self.section = HomeSection::MyDocuments;
+                            self.module_filter = Some(kind);
+                            self.tag_filter = None;
+                        }
+                    }
+
+                    s.add_space(16.0);
+                    s.label(RichText::new("TAGS").size(11.0).strong().color(text_dim));
+                    s.add_space(6.0);
+                    for (tag, dot_col) in ALL_TAGS {
+                        let active = self.section == HomeSection::MyDocuments && self.tag_filter.as_deref() == Some(*tag);
+                        if Self::sidebar_row(s, tag, Some(("•", *dot_col)), None, active) {
+                            self.section = HomeSection::MyDocuments;
+                            self.tag_filter = Some((*tag).to_string());
+                            self.module_filter = None;
+                        }
+                    }
+
+                    s.add_space(16.0);
+                    s.separator();
+                    s.add_space(8.0);
+                    if Self::sidebar_row(s, "Export & Print (PDF...)", None, None, self.section == HomeSection::ExportPrint) {
+                        self.section = HomeSection::ExportPrint;
+                    }
+                    if Self::sidebar_row(s, "Info & Protect", None, None, self.section == HomeSection::Info) {
+                        self.section = HomeSection::Info;
+                    }
+                    if Self::sidebar_row(s, "Settings", None, None, self.show_settings_modal) {
+                        self.show_settings_modal = true;
+                    }
+                    if Self::sidebar_row(s, "Licenses & Notice", None, None, self.section == HomeSection::About) {
+                        self.section = HomeSection::About;
+                    }
                 });
             });
 
-        // Confirmation Modal for Delete
+        // Main Workspace CentralPanel
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(bg_main).inner_margin(Margin::same(20)))
+            .show(ui, |main| {
+                ScrollArea::vertical().id_salt("home_main_scroll").show(main, |ui| {
+                    if let Some(msg) = self.status_banner.clone() {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(23, 37, 84))
+                            .stroke(Stroke::new(1.0, accent_blue))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(12, 8))
+                            .show(ui, |b| {
+                                b.horizontal(|h| {
+                                    h.label(RichText::new(msg).color(text_main));
+                                    if h.small_button("Dismiss").clicked() {
+                                        self.status_banner = None;
+                                    }
+                                });
+                            });
+                        ui.add_space(12.0);
+                    }
+
+                    match self.section {
+                        HomeSection::MyDocuments | HomeSection::Recent | HomeSection::Favorites => {
+                            action = self.render_documents_and_templates(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                        }
+                        HomeSection::ExportPrint => {
+                            action = self.render_export_print(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                        }
+                        HomeSection::Info => {
+                            action = self.render_info_protect(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                        }
+                        HomeSection::Recover => {
+                            action = self.render_recover(ui, bg_card, border_col, text_main, text_dim);
+                        }
+                        HomeSection::About => {
+                            self.render_about(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                        }
+                    }
+                });
+            });
+
+        // Centered `+ Create` Modal (matches 313240.jpg)
+        if self.show_create_modal {
+            let mut open = true;
+            egui::Window::new("Create")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .fixed_size(vec2(520.0, 480.0))
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ui.ctx(), |w| {
+                    w.add_space(4.0);
+                    egui::Grid::new("create_quick_grid").num_columns(2).spacing(vec2(12.0, 12.0)).show(w, |g| {
+                        let quick_items: &[(&str, Color32, &str, &str, Option<SuiteKind>)] = &[
+                            ("W", Color32::from_rgb(59, 130, 246), "New doc", "Doc Break (Word)", Some(SuiteKind::DocBreak)),
+                            ("X", Color32::from_rgb(16, 185, 129), "New sheet", "Eclipse Break (Excel)", Some(SuiteKind::EclipseBreak)),
+                            ("P", Color32::from_rgb(249, 115, 22), "New slide", "Slide Break (PowerPoint)", Some(SuiteKind::SlideBreak)),
+                            ("📁", Color32::from_rgb(148, 163, 184), "Import file", "Open from storage", None),
+                        ];
+                        for (idx, (badge, col, title, sub, kind_opt)) in quick_items.iter().enumerate() {
+                            let resp = egui::Frame::new()
+                                .fill(bg_card)
+                                .stroke(Stroke::new(1.0, border_col))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::same(12))
+                                .show(g, |c| {
+                                    c.set_width(226.0);
+                                    c.horizontal(|h| {
+                                        egui::Frame::new()
+                                            .fill(*col)
+                                            .corner_radius(CornerRadius::same(8))
+                                            .inner_margin(Margin::symmetric(10, 8))
+                                            .show(h, |b| {
+                                                b.label(RichText::new(*badge).strong().size(15.0).color(Color32::WHITE));
+                                            });
+                                        h.add_space(6.0);
+                                        h.vertical(|v| {
+                                            v.label(RichText::new(*title).strong().size(14.0).color(text_main));
+                                            v.label(RichText::new(*sub).size(11.5).color(text_dim));
+                                        });
+                                    });
+                                })
+                                .response
+                                .interact(egui::Sense::click());
+                            if resp.clicked() {
+                                if let Some(kind) = kind_opt {
+                                    action = HomeAction::LaunchTemplate {
+                                        kind: *kind,
+                                        param: if *kind == SuiteKind::SlideBreak { "" } else { "blank" },
+                                        is_theme: false,
+                                        title: format!("Document.{}", kind.ext()),
+                                    };
+                                } else {
+                                    action = HomeAction::ImportFromSaf;
+                                }
+                                self.show_create_modal = false;
+                            }
+                            if idx % 2 == 1 {
+                                g.end_row();
+                            }
+                        }
+                    });
+
+                    w.add_space(16.0);
+                    w.label(RichText::new("TEMPLATES & THEMES (DOC BREAK · ECLIPSE BREAK · SLIDE BREAK)").size(11.0).strong().color(text_dim));
+                    w.add_space(8.0);
+                    ScrollArea::vertical().id_salt("create_modal_templates").max_height(280.0).show(w, |sc| {
+                        egui::Grid::new("create_tpl_grid").num_columns(2).spacing(vec2(12.0, 10.0)).show(sc, |g| {
+                            for (idx, tpl) in ALL_TEMPLATES.iter().enumerate() {
+                                let (badge, badge_col) = tpl.kind.badge();
+                                let resp = egui::Frame::new()
+                                    .fill(bg_card)
+                                    .stroke(Stroke::new(1.0, border_col))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::same(10))
+                                    .show(g, |card| {
+                                        card.set_width(226.0);
+                                        let (bar_rect, _) = card.allocate_exact_size(vec2(card.available_width(), 2.5), egui::Sense::hover());
+                                        card.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
+                                        card.add_space(6.0);
+                                        card.horizontal(|top| {
+                                            top.label(RichText::new(badge).strong().color(badge_col));
+                                            top.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                                let kind_lbl = if tpl.param == "blank" || tpl.param.is_empty() { "BLANK" } else { "TEMPLATE" };
+                                                rt.label(RichText::new(kind_lbl).size(10.0).color(text_dim));
+                                            });
+                                        });
+                                        card.label(RichText::new(tpl.title).strong().size(13.0).color(text_main));
+                                        card.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
+                                    })
+                                    .response
+                                    .interact(egui::Sense::click());
+                                if resp.clicked() {
+                                    action = HomeAction::LaunchTemplate {
+                                        kind: tpl.kind,
+                                        param: tpl.param,
+                                        is_theme: tpl.is_theme,
+                                        title: tpl.default_name.to_string(),
+                                    };
+                                    self.show_create_modal = false;
+                                }
+                                if idx % 2 == 1 {
+                                    g.end_row();
+                                }
+                            }
+                        });
+                    });
+                });
+            if !open {
+                self.show_create_modal = false;
+            }
+        }
+
+        // Centered `Settings` Modal (matches 313239.jpg)
+        if self.show_settings_modal {
+            let mut open = true;
+            let mut dirty = false;
+            egui::Window::new("⚙  Settings")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .fixed_size(vec2(520.0, 490.0))
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ui.ctx(), |w| {
+                    ScrollArea::vertical().id_salt("settings_modal_scroll").show(w, |s| {
+                        s.horizontal(|h| {
+                            h.vertical(|v| {
+                                v.label(RichText::new("AutoSave Projects").strong().color(text_main));
+                                v.label(RichText::new("Automatically save recovery snapshots offline.").size(11.5).color(text_dim));
+                            });
+                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.checkbox(&mut self.options.autosave_projects, "").changed() {
+                                    dirty = true;
+                                }
+                            });
+                        });
+                        s.add_space(10.0);
+                        s.separator();
+                        s.add_space(10.0);
+
+                        s.horizontal(|h| {
+                            h.vertical(|v| {
+                                v.label(RichText::new("AMOLED True-Black Dark Mode").strong().color(text_main));
+                                v.label(RichText::new("Pure #000000 chrome for OLED screens while keeping white pages.").size(11.5).color(text_dim));
+                            });
+                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.checkbox(&mut self.options.amoled_mode, "").changed() {
+                                    dirty = true;
+                                }
+                            });
+                        });
+                        s.add_space(10.0);
+                        s.separator();
+                        s.add_space(10.0);
+
+                        s.horizontal(|h| {
+                            h.vertical(|v| {
+                                v.label(RichText::new("Reduce Glass Effects (T0 Solid)").strong().color(text_main));
+                                v.label(RichText::new("Uses opaque solid surfaces for lower GPU load.").size(11.5).color(text_dim));
+                            });
+                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.checkbox(&mut self.options.reduce_glass, "").changed() {
+                                    dirty = true;
+                                }
+                            });
+                        });
+                        s.add_space(10.0);
+                        s.separator();
+                        s.add_space(10.0);
+
+                        for (title, sub, theme_ref) in [
+                            ("Doc Break Theme", "Word editor appearance (Light, Dark, or AMOLED).", &mut self.options.doc_theme),
+                            ("Slide Break Theme", "Presentation editor appearance (Light, Dark, or AMOLED).", &mut self.options.slide_theme),
+                            ("Eclipse Break Theme", "Spreadsheet editor appearance (Light, Dark, or AMOLED).", &mut self.options.sheet_theme),
+                        ] {
+                            s.horizontal(|h| {
+                                h.vertical(|v| {
+                                    v.label(RichText::new(title).strong().color(text_main));
+                                    v.label(RichText::new(sub).size(11.5).color(text_dim));
+                                });
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    if Self::theme_selector(rt, theme_ref) {
+                                        dirty = true;
+                                    }
+                                });
+                            });
+                            s.add_space(10.0);
+                        }
+
+                        s.separator();
+                        s.add_space(10.0);
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.3.0 Native").strong().color(text_main));
+                        s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
+                        s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
+                        s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
+
+                        s.add_space(12.0);
+                        s.label(RichText::new("Typography & Fonts").strong().color(text_main));
+                        s.label(RichText::new("24 authentic open-source fonts bundled & active (Inter, Carlito, Caladea, Liberation, Roboto, URW Base 35).").size(12.0).color(text_dim));
+
+                        s.add_space(12.0);
+                        s.horizontal(|h| {
+                            h.vertical(|v| {
+                                v.label(RichText::new("Open-Source Attributions").strong().color(text_main));
+                                v.label(RichText::new("Dual MIT & Apache-2.0 licenses for WordCraft, GridCraft & DeckCraft.").size(11.5).color(text_dim));
+                            });
+                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.button("View").clicked() {
+                                    self.section = HomeSection::About;
+                                    self.show_settings_modal = false;
+                                }
+                            });
+                        });
+                    });
+                });
+            if dirty {
+                self.save_options();
+            }
+            if !open {
+                self.show_settings_modal = false;
+            }
+        }
+
+        // Delete Confirmation Modal
         if let Some(doc) = self.delete_target.clone() {
             egui::Window::new("Delete Document?")
                 .collapsible(false)
@@ -520,22 +900,8 @@ impl UnifiedHomeState {
             self.rename_target = if keep_open { Some((id, draft)) } else { None };
         }
 
+        ui.style_mut().visuals = prev_visuals;
         action
-    }
-
-    fn nav_item<F, G>(&mut self, ui: &mut Ui, label: &str, count: String, active: bool, _prep: F, on_click: G)
-    where
-        F: FnOnce(),
-        G: FnOnce(&mut Self),
-    {
-        let text = if count.is_empty() {
-            label.to_string()
-        } else {
-            format!("{label}  ({count})")
-        };
-        if ui.selectable_label(active, RichText::new(text).color(Color32::from_rgb(241, 245, 249))).clicked() {
-            on_click(self);
-        }
     }
 
     fn render_documents_and_templates(
@@ -549,60 +915,68 @@ impl UnifiedHomeState {
     ) -> HomeAction {
         let mut action = HomeAction::None;
 
-        // Top Bar
-        ui.horizontal_wrapped(|h| {
+        ui.horizontal(|h| {
             let title = match self.section {
                 HomeSection::Recent => "Recent documents",
                 HomeSection::Favorites => "Favorites (Pinned)",
                 _ => self.module_filter.map(|m| m.label()).unwrap_or("My documents"),
             };
             h.label(RichText::new(title).size(22.0).strong().color(text_main));
-            h.add_space(16.0);
-            h.add(egui::TextEdit::singleline(&mut self.search_query).hint_text("Search templates or files...").desired_width(220.0));
-            if h.button(RichText::new("Import File...").color(text_main)).clicked() {
-                action = HomeAction::ImportFromSaf;
-            }
-            if h.button(RichText::new("Save Active to Library").color(text_main)).clicked() {
-                action = HomeAction::SaveActiveToLibrary {
-                    kind: self.active_export_kind,
-                    name: self.active_doc_name.clone(),
-                    tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
+            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                let sort_lbl = match self.sort_order {
+                    SortOrder::NewestFirst => "↓ Time ↓",
+                    SortOrder::NameAsc => "↓ Name ↑",
                 };
-            }
-            let sort_lbl = match self.sort_order {
-                SortOrder::NewestFirst => "Sort: Newest",
-                SortOrder::NameAsc => "Sort: Name",
-            };
-            if h.button(RichText::new(sort_lbl).color(text_main)).clicked() {
-                self.sort_order = match self.sort_order {
-                    SortOrder::NewestFirst => SortOrder::NameAsc,
-                    SortOrder::NameAsc => SortOrder::NewestFirst,
-                };
-            }
-        });
-
-        ui.add_space(14.0);
-
-        // Template Gallery Header + Filter Pills
-        ui.horizontal_wrapped(|h| {
-            h.label(RichText::new("Start a New Document / Templates").strong().size(15.0).color(text_main));
-            h.add_space(12.0);
-            for (flt, lbl) in [
-                (TemplateFilter::All, "All (18)"),
-                (TemplateFilter::DocBreak, "Doc Break (5)"),
-                (TemplateFilter::EclipseBreak, "Eclipse Break (4)"),
-                (TemplateFilter::SlideBreak, "Slide Break (9)"),
-            ] {
-                if h.selectable_label(self.template_filter == flt, RichText::new(lbl).color(text_main)).clicked() {
-                    self.template_filter = flt;
+                if rt.add(egui::Button::new(RichText::new(sort_lbl).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    self.sort_order = match self.sort_order {
+                        SortOrder::NewestFirst => SortOrder::NameAsc,
+                        SortOrder::NameAsc => SortOrder::NewestFirst,
+                    };
                 }
-            }
+                if rt.add(egui::Button::new(RichText::new("Import").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    action = HomeAction::ImportFromSaf;
+                }
+                if rt.add(egui::Button::new(RichText::new("Save Active").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    action = HomeAction::SaveActiveToLibrary {
+                        kind: self.active_export_kind,
+                        name: self.active_doc_name.clone(),
+                        tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
+                    };
+                }
+                rt.add(egui::TextEdit::singleline(&mut self.search_query).hint_text("Search...").desired_width(180.0));
+            });
         });
 
-        ui.add_space(8.0);
+        ui.add_space(16.0);
+
+        ui.horizontal(|h| {
+            h.label(RichText::new("Start a New Document / Templates").strong().size(14.5).color(text_main));
+            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                for (flt, lbl) in [
+                    (TemplateFilter::SlideBreak, "Slide Break"),
+                    (TemplateFilter::EclipseBreak, "Eclipse Break"),
+                    (TemplateFilter::DocBreak, "Doc Break"),
+                    (TemplateFilter::All, "All (18)"),
+                ] {
+                    let selected = self.template_filter == flt;
+                    let pill = egui::Button::new(
+                        RichText::new(lbl).size(12.0).color(if selected { Color32::WHITE } else { text_dim }),
+                    )
+                    .fill(if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) })
+                    .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }))
+                    .corner_radius(CornerRadius::same(14));
+                    if rt.add(pill).clicked() {
+                        self.template_filter = flt;
+                    }
+                }
+            });
+        });
+
+        ui.add_space(10.0);
         let q = self.search_query.trim().to_lowercase();
         ScrollArea::horizontal().id_salt("templates_strip").show(ui, |strip| {
             strip.horizontal(|h| {
+                h.spacing_mut().item_spacing.x = 12.0;
                 for tpl in ALL_TEMPLATES {
                     let kind_ok = match self.template_filter {
                         TemplateFilter::All => true,
@@ -623,15 +997,27 @@ impl UnifiedHomeState {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::same(12))
                         .show(h, |card| {
-                            card.set_width(172.0);
-                            card.set_height(78.0);
+                            card.set_width(176.0);
+                            card.set_height(82.0);
+                            let (bar_rect, _) = card.allocate_exact_size(vec2(card.available_width(), 2.5), egui::Sense::hover());
+                            card.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
+                            card.add_space(8.0);
                             card.horizontal(|top| {
-                                top.label(RichText::new(badge).strong().color(badge_col));
-                                top.label(RichText::new(if tpl.param == "blank" || tpl.param.is_empty() { "BLANK" } else { "TEMPLATE" }).size(10.5).color(text_dim));
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .corner_radius(CornerRadius::same(5))
+                                    .inner_margin(Margin::symmetric(6, 2))
+                                    .show(top, |b| {
+                                        b.label(RichText::new(badge).strong().size(11.5).color(badge_col));
+                                    });
+                                top.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    let kind_lbl = if tpl.param == "blank" || tpl.param.is_empty() { "BLANK" } else { "TEMPLATE" };
+                                    rt.label(RichText::new(kind_lbl).size(10.0).color(text_dim));
+                                });
                             });
-                            card.add_space(4.0);
-                            card.label(RichText::new(tpl.title).strong().color(text_main));
-                            card.label(RichText::new(tpl.subtitle).size(11.5).color(text_dim));
+                            card.add_space(6.0);
+                            card.label(RichText::new(tpl.title).strong().size(13.5).color(text_main));
+                            card.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
                         })
                         .response
                         .interact(egui::Sense::click());
@@ -647,9 +1033,19 @@ impl UnifiedHomeState {
             });
         });
 
-        ui.add_space(18.0);
-        ui.label(RichText::new("Saved Documents").strong().size(15.0).color(text_main));
-        ui.add_space(8.0);
+        ui.add_space(20.0);
+
+        ui.horizontal(|hdr| {
+            hdr.label(RichText::new("Name").size(12.0).color(text_dim));
+            hdr.add_space(220.0);
+            hdr.label(RichText::new("Tags").size(12.0).color(text_dim));
+            hdr.add_space(90.0);
+            hdr.label(RichText::new("Size").size(12.0).color(text_dim));
+            hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                rt.label(RichText::new("Actions").size(12.0).color(text_dim));
+            });
+        });
+        ui.add_space(6.0);
 
         let mut list: Vec<LibraryDoc> = self
             .docs
@@ -686,49 +1082,78 @@ impl UnifiedHomeState {
                 .fill(bg_card)
                 .stroke(Stroke::new(1.0, border_col))
                 .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(16))
+                .inner_margin(Margin::same(18))
                 .show(ui, |empty| {
-                    empty.label(RichText::new("No documents in your local library yet. Tap any template above, Import a file, or tap \"Save Active to Library\".").color(text_dim));
+                    empty.label(RichText::new("No documents saved in My documents yet. Tap + Create, any template above, or Import.").color(text_dim));
                 });
         } else {
             for doc in list {
                 let (badge, badge_col) = doc.kind.badge();
+                let row_stroke = if doc.pinned {
+                    Stroke::new(1.0, Color32::from_rgb(180, 120, 40))
+                } else {
+                    Stroke::new(1.0, border_col)
+                };
                 egui::Frame::new()
                     .fill(bg_card)
-                    .stroke(Stroke::new(1.0, border_col))
+                    .stroke(row_stroke)
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |row| {
-                        row.horizontal_wrapped(|h| {
-                            h.label(RichText::new(badge).strong().size(16.0).color(badge_col));
+                        row.set_width(row.available_width());
+                        row.horizontal(|h| {
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(30, 41, 59))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(Margin::symmetric(8, 4))
+                                .show(h, |b| {
+                                    b.label(RichText::new(badge).strong().size(13.0).color(badge_col));
+                                });
                             h.add_space(6.0);
                             if h.button(RichText::new(&doc.name).strong().color(text_main)).clicked() {
                                 if let Ok(bytes) = fs::read(self.data_dir.join(&doc.file_rel)) {
                                     action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
                                 }
                             }
-                            h.label(RichText::new(format!("[{}]", doc.tag)).size(12.0).color(accent_blue));
+                            h.add_space(16.0);
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(30, 41, 59))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(8, 2))
+                                .show(h, |t| {
+                                    t.horizontal(|th| {
+                                        th.label(RichText::new("•").color(tag_color(&doc.tag)));
+                                        th.label(RichText::new(&doc.tag).size(11.5).color(text_main));
+                                    });
+                                });
+                            h.add_space(12.0);
                             h.label(RichText::new(format!("{:.1} KB", doc.size_bytes as f64 / 1024.0)).size(12.0).color(text_dim));
 
-                            let star_txt = if doc.pinned { "★ Pinned" } else { "☆ Pin" };
-                            if h.small_button(star_txt).clicked() {
-                                if let Some(target) = self.docs.iter_mut().find(|d| d.id == doc.id) {
-                                    target.pinned = !target.pinned;
-                                    self.save_index();
+                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.small_button("Delete").clicked() {
+                                    self.delete_target = Some(doc.clone());
                                 }
-                            }
-                            if h.small_button("Export PDF").clicked() {
-                                if let Ok(bytes) = fs::read(self.data_dir.join(&doc.file_rel)) {
-                                    action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
-                                    self.section = HomeSection::ExportPrint;
+                                if rt.small_button("Rename").clicked() {
+                                    self.rename_target = Some((doc.id.clone(), doc.name.clone()));
                                 }
-                            }
-                            if h.small_button("Rename").clicked() {
-                                self.rename_target = Some((doc.id.clone(), doc.name.clone()));
-                            }
-                            if h.small_button("Delete").clicked() {
-                                self.delete_target = Some(doc.clone());
-                            }
+                                if rt.small_button("Export PDF").clicked() {
+                                    if let Ok(bytes) = fs::read(self.data_dir.join(&doc.file_rel)) {
+                                        action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
+                                        self.section = HomeSection::ExportPrint;
+                                    }
+                                }
+                                let star_lbl = if doc.pinned {
+                                    RichText::new("★").color(Color32::from_rgb(250, 204, 21))
+                                } else {
+                                    RichText::new("☆").color(text_dim)
+                                };
+                                if rt.small_button(star_lbl).clicked() {
+                                    if let Some(target) = self.docs.iter_mut().find(|d| d.id == doc.id) {
+                                        target.pinned = !target.pinned;
+                                        self.save_index();
+                                    }
+                                }
+                            });
                         });
                     });
                 ui.add_space(6.0);
@@ -766,7 +1191,7 @@ impl UnifiedHomeState {
             .fill(bg_card)
             .stroke(Stroke::new(1.0, border_col))
             .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::same(14))
+            .inner_margin(Margin::same(16))
             .show(ui, |box_ui| {
                 box_ui.horizontal_wrapped(|h| {
                     if h.add(egui::Button::new(RichText::new("Export PDF (*.pdf)").strong().color(Color32::WHITE)).fill(accent_blue)).clicked() {
@@ -848,7 +1273,7 @@ impl UnifiedHomeState {
             .fill(bg_card)
             .stroke(Stroke::new(1.0, border_col))
             .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::same(14))
+            .inner_margin(Margin::same(16))
             .show(ui, |f| {
                 f.label(RichText::new("Properties (Doc Break)").strong().color(text_main));
                 f.add_space(6.0);
@@ -948,57 +1373,6 @@ impl UnifiedHomeState {
         action
     }
 
-    fn render_options(
-        &mut self,
-        ui: &mut Ui,
-        bg_card: Color32,
-        border_col: Color32,
-        text_main: Color32,
-        text_dim: Color32,
-        accent_blue: Color32,
-    ) -> HomeAction {
-        let mut action = HomeAction::None;
-        ui.label(RichText::new("Options & Preferences").size(22.0).strong().color(text_main));
-        ui.add_space(12.0);
-
-        egui::Frame::new()
-            .fill(bg_card)
-            .stroke(Stroke::new(1.0, border_col))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::same(14))
-            .show(ui, |f| {
-                f.horizontal(|h| {
-                    h.label(RichText::new("User Name:").color(text_dim));
-                    h.text_edit_singleline(&mut self.options.user_name);
-                });
-                f.add_space(8.0);
-                f.horizontal(|h| {
-                    h.label(RichText::new("Initials:").color(text_dim));
-                    h.text_edit_singleline(&mut self.options.initials);
-                });
-                f.add_space(8.0);
-                f.checkbox(&mut self.options.start_on_home, RichText::new("Start on Unified Home screen").color(text_main));
-                f.add_space(8.0);
-                f.horizontal(|h| {
-                    h.label(RichText::new(format!("Interface Scale: {:.0}%", self.options.ui_zoom * 100.0)).color(text_dim));
-                    if h.button("-").clicked() {
-                        self.options.ui_zoom = (self.options.ui_zoom - 0.1).clamp(0.65, 1.6);
-                    }
-                    if h.button("+").clicked() {
-                        self.options.ui_zoom = (self.options.ui_zoom + 0.1).clamp(0.65, 1.6);
-                    }
-                });
-                f.add_space(12.0);
-                if f.add(egui::Button::new(RichText::new("Save Options").color(Color32::WHITE)).fill(accent_blue)).clicked() {
-                    self.save_options();
-                    action = HomeAction::ApplyUserOptions(self.options.clone());
-                    self.status_banner = Some("Options saved.".into());
-                }
-            });
-
-        action
-    }
-
     fn render_about(
         &self,
         ui: &mut Ui,
@@ -1008,15 +1382,15 @@ impl UnifiedHomeState {
         text_dim: Color32,
         accent_blue: Color32,
     ) {
-        ui.label(RichText::new("About & Licenses").size(22.0).strong().color(text_main));
+        ui.label(RichText::new("Licenses & Notice").size(22.0).strong().color(text_main));
         ui.add_space(12.0);
         egui::Frame::new()
             .fill(bg_card)
             .stroke(Stroke::new(1.0, border_col))
             .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::same(14))
+            .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.1.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.3.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

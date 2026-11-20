@@ -2,9 +2,12 @@ package com.storytold.officebreak
 
 import android.app.Activity
 import android.app.NativeActivity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -16,12 +19,16 @@ import android.print.PrintManager
 import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 /**
- * Office Break v3.1.0 — Pure Native Rust Activity (Zero WebView / Zero WebGL).
+ * Office Break v3.3.0 — Pure Native Rust Activity (Phase A: SAF, PrintManager, Back Priority, WindowInsets, Clipboard).
  */
 class OfficeBreakActivity : NativeActivity() {
 
@@ -37,6 +44,7 @@ class OfficeBreakActivity : NativeActivity() {
     }
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var backCallback: OnBackInvokedCallback? = null
 
     @Volatile private var pendingOpenAppHint: Int = -1
     @Volatile private var pendingOpenReqId: Long = 0L
@@ -46,9 +54,13 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeOnFileOpened(appHint: Int, reqId: Long, name: String, bytes: ByteArray)
     private external fun nativeOnFileCancelled(appHint: Int, reqId: Long)
     private external fun nativeSwitchApp(appHint: Int)
+    private external fun nativeOnBackPressed(): Boolean
+    private external fun nativeOnInsetsChanged(topDp: Int, bottomDp: Int, imeDp: Int)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupWindowInsetsListener()
+        setupBackNavigation()
         handleIncomingIntent(intent)
     }
 
@@ -59,8 +71,54 @@ class OfficeBreakActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback?.let { cb ->
+                try {
+                    onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+                } catch (_: Exception) {}
+            }
+        }
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun setupWindowInsetsListener() {
+        val decor = window?.decorView ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(decor) { _, insets ->
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val sysBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val topDp = (sysBars.top / density).toInt().coerceIn(0, 96)
+            val bottomDp = (sysBars.bottom / density).toInt().coerceIn(0, 96)
+            val imeDp = (ime.bottom / density).toInt().coerceIn(0, 600)
+            nativeOnInsetsChanged(topDp, bottomDp, imeDp)
+            insets
+        }
+        ViewCompat.requestApplyInsets(decor)
+    }
+
+    private fun setupBackNavigation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback {
+                if (!nativeOnBackPressed()) {
+                    moveTaskToBack(true)
+                }
+            }
+            backCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb
+            )
+        }
+    }
+
+    @Deprecated("Fallback for Android < 13")
+    override fun onBackPressed() {
+        if (!nativeOnBackPressed()) {
+            moveTaskToBack(true)
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -128,6 +186,27 @@ class OfficeBreakActivity : NativeActivity() {
                 pendingSaveBytes = null
                 showToast("Could not open save picker: ${e.message}")
             }
+        }
+    }
+
+    @Suppress("unused")
+    fun getClipboardText(): String {
+        return try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+            val clip = cm.primaryClip ?: return ""
+            if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() ?: "" else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @Suppress("unused")
+    fun setClipboardText(text: String) {
+        runOnUiThread {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runOnUiThread
+                cm.setPrimaryClip(ClipData.newPlainText("Office Break", text))
+            } catch (_: Exception) {}
         }
     }
 
