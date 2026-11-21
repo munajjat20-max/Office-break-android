@@ -1707,7 +1707,7 @@ impl UnifiedHomeState {
     }
 
     fn render_about(
-        &self,
+        &mut self,
         ui: &mut Ui,
         bg_card: Color32,
         border_col: Color32,
