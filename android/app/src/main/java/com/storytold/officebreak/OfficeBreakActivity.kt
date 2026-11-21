@@ -23,6 +23,7 @@ import android.util.Log
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
@@ -204,6 +205,46 @@ class OfficeBreakActivity : NativeActivity() {
             val uri = intent.data ?: return
             val mime = intent.type ?: contentResolver.getType(uri) ?: ""
             readUriAndDispatch(uri, appHint = -1, reqId = 0L, mimeFallback = mime)
+        }
+    }
+
+
+    @Suppress("unused")
+    fun shareFileBytes(fileName: String, mimeType: String, data: ByteArray) {
+        ioExecutor.execute {
+            try {
+                val shareDir = File(cacheDir, "shared_exports")
+                if (!shareDir.exists()) shareDir.mkdirs()
+                val safeName = fileName.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "Document.pdf" }
+                val outFile = File(shareDir, safeName)
+                outFile.writeBytes(data)
+                val uri = FileProvider.getUriForFile(
+                    this,
+                    "${BuildConfig.APPLICATION_ID}.fileprovider",
+                    outFile
+                )
+                val resolvedMime = mimeType.ifBlank { "*/*" }
+                runOnUiThread {
+                    try {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = resolvedMime
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, safeName)
+                            clipData = ClipData.newRawUri(safeName, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val chooser = Intent.createChooser(sendIntent, "Share $safeName")
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(chooser)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to start share chooser", e)
+                        showToast("Could not share file: ${e.message}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to stage file for sharing", e)
+                showToast("Could not prepare file for sharing: ${e.message}")
+            }
         }
     }
 

@@ -187,6 +187,18 @@ pub enum HomeAction {
         title: String,
     },
     PrintActiveDoc(SuiteKind),
+    ShareNativeDoc {
+        doc: LibraryDoc,
+        bytes: Vec<u8>,
+    },
+    ShareLibraryDocAsPdf {
+        doc: LibraryDoc,
+        bytes: Vec<u8>,
+    },
+    PrintLibraryDoc {
+        doc: LibraryDoc,
+        bytes: Vec<u8>,
+    },
     SaveActiveToLibrary {
         kind: SuiteKind,
         name: String,
@@ -237,6 +249,7 @@ pub struct UnifiedHomeState {
     pub rename_target: Option<(String, String)>,
     pub delete_target: Option<LibraryDoc>,
     pub menu_target_id: Option<String>,
+    pub share_target: Option<LibraryDoc>,
     pub status_banner: Option<String>,
     pub data_dir: PathBuf,
 }
@@ -280,13 +293,14 @@ impl UnifiedHomeState {
             rename_target: None,
             delete_target: None,
             menu_target_id: None,
+            share_target: None,
             status_banner: None,
             data_dir,
         }
     }
 
     pub fn has_open_modal(&self) -> bool {
-        self.show_terms_review || self.menu_target_id.is_some() || self.delete_target.is_some()
+        self.show_terms_review || self.share_target.is_some() || self.menu_target_id.is_some() || self.delete_target.is_some()
             || self.rename_target.is_some()
             || self.show_create_modal
             || self.show_settings_modal
@@ -295,6 +309,10 @@ impl UnifiedHomeState {
     pub fn close_top_modal(&mut self) -> bool {
         if self.show_terms_review {
             self.show_terms_review = false;
+            return true;
+        }
+        if self.share_target.is_some() {
+            self.share_target = None;
             return true;
         }
         if self.menu_target_id.is_some() {
@@ -443,6 +461,61 @@ impl UnifiedHomeState {
         ui.style_mut().visuals = vis;
     }
 
+    fn paint_share_icon(ui: &mut Ui, color: Color32) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 22.0), egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let p = ui.painter();
+            let c = rect.center();
+            let stroke_col = if resp.hovered() { Color32::WHITE } else { color };
+            let left = egui::pos2(c.x - 5.0, c.y);
+            let top_r = egui::pos2(c.x + 4.5, c.y - 5.0);
+            let bot_r = egui::pos2(c.x + 4.5, c.y + 5.0);
+            p.line_segment([left, top_r], Stroke::new(1.5, stroke_col));
+            p.line_segment([left, bot_r], Stroke::new(1.5, stroke_col));
+            p.circle_filled(left, 2.2, stroke_col);
+            p.circle_filled(top_r, 2.2, stroke_col);
+            p.circle_filled(bot_r, 2.2, stroke_col);
+        }
+        resp
+    }
+
+    fn paint_printer_badge(ui: &mut Ui) {
+        let (rect, _) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let p = ui.painter();
+            p.rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(36, 46, 68));
+            p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, Color32::from_rgb(56, 70, 98)), egui::StrokeKind::Inside);
+            let c = rect.center();
+            let ink = Color32::from_rgb(226, 232, 240);
+            // Top paper tray
+            p.rect_stroke(
+                egui::Rect::from_center_size(egui::pos2(c.x, c.y - 6.0), vec2(10.0, 5.0)),
+                CornerRadius::same(1),
+                Stroke::new(1.4, ink),
+                egui::StrokeKind::Inside,
+            );
+            // Printer body
+            p.rect_stroke(
+                egui::Rect::from_center_size(egui::pos2(c.x, c.y), vec2(18.0, 9.0)),
+                CornerRadius::same(2),
+                Stroke::new(1.5, ink),
+                egui::StrokeKind::Inside,
+            );
+            // Bottom paper sheet
+            p.rect_filled(
+                egui::Rect::from_center_size(egui::pos2(c.x, c.y + 5.5), vec2(10.0, 6.0)),
+                CornerRadius::same(1),
+                Color32::from_rgb(36, 46, 68),
+            );
+            p.rect_stroke(
+                egui::Rect::from_center_size(egui::pos2(c.x, c.y + 5.5), vec2(10.0, 6.0)),
+                CornerRadius::same(1),
+                Stroke::new(1.4, ink),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
     fn sidebar_row(
         ui: &mut Ui,
         label: &str,
@@ -549,7 +622,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.4.2").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                                pill.label(RichText::new("v3.4.3").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                             if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
@@ -806,6 +879,156 @@ impl UnifiedHomeState {
                 });
         }
 
+
+        // Share & Print Modal (matches 148181.jpg)
+        if let Some(share_doc) = self.share_target.clone() {
+            let mut keep_open = true;
+            let (badge_txt, badge_col) = share_doc.kind.badge();
+            let (native_title, native_sub) = match share_doc.kind {
+                SuiteKind::DocBreak => ("Doc Break Document (.docx)", "Share editable Doc Break file"),
+                SuiteKind::EclipseBreak => ("Eclipse Break Workbook (.xlsx)", "Share editable Eclipse Break file"),
+                SuiteKind::SlideBreak => ("Slide Break Presentation (.pptx)", "Share editable Slide Break file"),
+            };
+
+            egui::Window::new("Share & Print")
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .frame(Self::dark_modal_frame())
+                .fixed_size(vec2(420.0, 326.0))
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ui.ctx(), |w| {
+                    Self::apply_dark_hub_visuals(w);
+                    w.horizontal(|hdr| {
+                        hdr.vertical(|vh| {
+                            vh.label(RichText::new("Share & Print").size(18.0).strong().color(text_main));
+                            vh.label(RichText::new(&share_doc.name).size(12.5).color(text_dim));
+                        });
+                        hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            if rt.add(egui::Button::new(RichText::new("×").size(19.0).color(text_dim)).frame(false)).clicked() {
+                                keep_open = false;
+                            }
+                        });
+                    });
+                    w.add_space(8.0);
+                    w.separator();
+                    w.add_space(12.0);
+
+                    // Card 1: Native editable format
+                    let c1 = egui::Frame::new()
+                        .fill(bg_card)
+                        .stroke(Stroke::new(1.0, border_col))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(14, 12))
+                        .show(w, |c| {
+                            c.set_width(386.0);
+                            c.horizontal_centered(|h| {
+                                egui::Frame::new()
+                                    .fill(badge_col)
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(12, 9))
+                                    .show(h, |b| {
+                                        b.label(RichText::new(badge_txt).strong().size(16.0).color(Color32::WHITE));
+                                    });
+                                h.add_space(10.0);
+                                h.vertical(|v| {
+                                    v.label(RichText::new(native_title).strong().size(14.5).color(text_main));
+                                    v.label(RichText::new(native_sub).size(12.0).color(text_dim));
+                                });
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    rt.label(RichText::new(">").size(16.0).color(text_dim));
+                                });
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+                    if c1.clicked() {
+                        if let Ok(bytes) = fs::read(self.data_dir.join(&share_doc.file_rel)) {
+                            action = HomeAction::ShareNativeDoc { doc: share_doc.clone(), bytes };
+                        } else {
+                            self.status_banner = Some(format!("Could not read '{}' from local storage.", share_doc.name));
+                        }
+                        keep_open = false;
+                    }
+
+                    w.add_space(10.0);
+
+                    // Card 2: PDF Document (.pdf)
+                    let c2 = egui::Frame::new()
+                        .fill(bg_card)
+                        .stroke(Stroke::new(1.0, border_col))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(14, 12))
+                        .show(w, |c| {
+                            c.set_width(386.0);
+                            c.horizontal_centered(|h| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(220, 38, 38))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(7, 10))
+                                    .show(h, |b| {
+                                        b.label(RichText::new("PDF").strong().size(12.5).color(Color32::WHITE));
+                                    });
+                                h.add_space(10.0);
+                                h.vertical(|v| {
+                                    v.label(RichText::new("PDF Document (.pdf)").strong().size(14.5).color(text_main));
+                                    v.label(RichText::new("Convert and share as a universal read-only PDF").size(12.0).color(text_dim));
+                                });
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    rt.label(RichText::new(">").size(16.0).color(text_dim));
+                                });
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+                    if c2.clicked() {
+                        if let Ok(bytes) = fs::read(self.data_dir.join(&share_doc.file_rel)) {
+                            action = HomeAction::ShareLibraryDocAsPdf { doc: share_doc.clone(), bytes };
+                        } else {
+                            self.status_banner = Some(format!("Could not read '{}' from local storage.", share_doc.name));
+                        }
+                        keep_open = false;
+                    }
+
+                    w.add_space(10.0);
+
+                    // Card 3: Print / Print Preview
+                    let c3 = egui::Frame::new()
+                        .fill(bg_card)
+                        .stroke(Stroke::new(1.0, border_col))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(14, 12))
+                        .show(w, |c| {
+                            c.set_width(386.0);
+                            c.horizontal_centered(|h| {
+                                Self::paint_printer_badge(h);
+                                h.add_space(10.0);
+                                h.vertical(|v| {
+                                    v.label(RichText::new("Print / Print Preview").strong().size(14.5).color(text_main));
+                                    v.label(RichText::new("Configure page setup, scaling, copies, and print").size(12.0).color(text_dim));
+                                });
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    rt.label(RichText::new(">").size(16.0).color(text_dim));
+                                });
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+                    if c3.clicked() {
+                        if let Ok(bytes) = fs::read(self.data_dir.join(&share_doc.file_rel)) {
+                            action = HomeAction::PrintLibraryDoc { doc: share_doc.clone(), bytes };
+                        } else {
+                            self.status_banner = Some(format!("Could not read '{}' from local storage.", share_doc.name));
+                        }
+                        keep_open = false;
+                    }
+                });
+
+            if !keep_open {
+                self.share_target = None;
+            }
+        }
+
         // Centered `+ Create` Modal (matches 313240.jpg)
         if self.show_create_modal {
             let mut open = true;
@@ -1020,7 +1243,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.2 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.3 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1469,11 +1692,8 @@ impl UnifiedHomeState {
                                 if rt.small_button("Rename").clicked() {
                                     self.rename_target = Some((doc.id.clone(), doc.name.clone()));
                                 }
-                                if rt.small_button("Export PDF").clicked() {
-                                    if let Ok(bytes) = fs::read(self.data_dir.join(&doc.file_rel)) {
-                                        action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
-                                        self.section = HomeSection::ExportPrint;
-                                    }
+                                if Self::paint_share_icon(rt, text_dim).on_hover_text("Share & Print").clicked() {
+                                    self.share_target = Some(doc.clone());
                                 }
                                 let star_lbl = if doc.pinned {
                                     RichText::new("★").color(Color32::from_rgb(250, 204, 21))
@@ -1723,7 +1943,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.4.2 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.4.3 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

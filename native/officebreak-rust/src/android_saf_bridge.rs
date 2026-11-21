@@ -398,3 +398,41 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
         q.push(NativeBridgeEvent::UserFontsChanged);
     }
 }
+
+pub fn launch_share_file(display_name: &str, mime_type: &str, bytes: &[u8]) -> Result<(), String> {
+    let host = HOST
+        .get()
+        .ok_or_else(|| "Android Share bridge not initialized".to_string())?;
+    let mut env = host
+        .vm
+        .attach_current_thread()
+        .map_err(|e| format!("JNI attach failed: {e}"))?;
+    let j_name = env
+        .new_string(display_name)
+        .map_err(|e| format!("JNI string failed: {e}"))?;
+    let j_mime = env
+        .new_string(mime_type)
+        .map_err(|e| format!("JNI string failed: {e}"))?;
+    let j_bytes = env
+        .byte_array_from_slice(bytes)
+        .map_err(|e| format!("JNI byte array failed: {e}"))?;
+    let name_obj = JObject::from(j_name);
+    let mime_obj = JObject::from(j_mime);
+    let bytes_obj = JObject::from(j_bytes);
+
+    env.call_method(
+        host.activity.as_obj(),
+        "shareFileBytes",
+        "(Ljava/lang/String;Ljava/lang/String;[B)V",
+        &[
+            JValue::Object(&name_obj),
+            JValue::Object(&mime_obj),
+            JValue::Object(&bytes_obj),
+        ],
+    )
+    .map_err(|e| {
+        let _ = env.exception_clear();
+        format!("shareFileBytes JNI error: {e}")
+    })?;
+    Ok(())
+}

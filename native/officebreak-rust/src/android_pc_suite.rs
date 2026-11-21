@@ -37,10 +37,18 @@ const MAX_TABS: usize = 6;
 const RIBBON_SAFE_Y: f32 = 210.0;
 
 #[derive(Clone)]
+enum ExportDelivery {
+    SaveToLibrary(SuiteKind, String),
+    SaveToDevice,
+    ShareSheet(String),
+    PrintPdf,
+}
+
+#[derive(Clone)]
 struct StagedExport {
     path: PathBuf,
     display_name: String,
-    save_to_library: Option<(SuiteKind, String)>,
+    delivery: ExportDelivery,
     created_at: Instant,
 }
 
@@ -101,7 +109,7 @@ fn staged_exports() -> &'static Mutex<Vec<StagedExport>> {
     PENDING_EXPORTS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn allocate_staged_export(name: &str, save_to_library: Option<(SuiteKind, String)>) -> String {
+fn allocate_staged_export(name: &str, delivery: ExportDelivery) -> String {
     let seq = NEXT_EXPORT_SEQ.fetch_add(1, Ordering::Relaxed);
     let safe_name: String = name
         .chars()
@@ -121,7 +129,7 @@ fn allocate_staged_export(name: &str, save_to_library: Option<(SuiteKind, String
         q.push(StagedExport {
             path: path.clone(),
             display_name: name.to_string(),
-            save_to_library,
+            delivery,
             created_at: Instant::now(),
         });
     }
@@ -527,6 +535,7 @@ struct OfficeBreakPcSuite {
     context_menu_pos: Option<Pos2>,
     touch_gestures: TouchGestureState,
     unified_fonts: FontDefinitions,
+    pending_post_open_export: Option<(u8, SuiteKind, String, ExportDelivery)>,
 }
 
 impl OfficeBreakPcSuite {
@@ -557,6 +566,7 @@ impl OfficeBreakPcSuite {
             context_menu_pos: None,
             touch_gestures: TouchGestureState::default(),
             unified_fonts,
+            pending_post_open_export: None,
         };
 
         if !show_home {
@@ -814,11 +824,20 @@ impl OfficeBreakPcSuite {
             if let Ok(bytes) = fs::read(&item.path) {
                 if !bytes.is_empty() {
                     let _ = fs::remove_file(&item.path);
-                    if let Some((kind, tag)) = item.save_to_library {
-                        self.home.upsert_library_doc(&item.display_name, kind, &tag, &bytes);
-                        self.home.write_recovery_snapshot(kind, &item.display_name, &bytes);
-                    } else {
-                        let _ = android_saf_bridge::launch_save_picker(&item.display_name, &bytes);
+                    match item.delivery {
+                        ExportDelivery::SaveToLibrary(kind, tag) => {
+                            self.home.upsert_library_doc(&item.display_name, kind, &tag, &bytes);
+                            self.home.write_recovery_snapshot(kind, &item.display_name, &bytes);
+                        }
+                        ExportDelivery::SaveToDevice => {
+                            let _ = android_saf_bridge::launch_save_picker(&item.display_name, &bytes);
+                        }
+                        ExportDelivery::ShareSheet(mime) => {
+                            let _ = android_saf_bridge::launch_share_file(&item.display_name, &mime, &bytes);
+                        }
+                        ExportDelivery::PrintPdf => {
+                            let _ = android_saf_bridge::launch_print_pdf(&item.display_name, &bytes);
+                        }
                     }
                     continue;
                 }
@@ -987,12 +1006,13 @@ impl OfficeBreakPcSuite {
                 let out_name = format!("{stem}.{ext}");
                 match kind {
                     SuiteKind::DocBreak => {
+                        let out_path = allocate_staged_export(&out_name, ExportDelivery::SaveToDevice);
                         if ext == "pdf" {
-                            self.send_cmd_to_active_or_kind(kind, "file.exportPdf", json!({ "path": out_name }));
+                            self.send_cmd_to_active_or_kind(kind, "file.exportPdf", json!({ "path": out_path }));
                         } else if ext == "png" {
-                            self.send_cmd_to_active_or_kind(kind, "file.exportPng", json!({ "path": out_name }));
+                            self.send_cmd_to_active_or_kind(kind, "file.exportPng", json!({ "path": out_path }));
                         } else {
-                            self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({ "path": out_name }));
+                            self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({ "path": out_path }));
                         }
                     }
                     SuiteKind::EclipseBreak => {
@@ -1002,7 +1022,7 @@ impl OfficeBreakPcSuite {
                         }
                     }
                     SuiteKind::SlideBreak => {
-                        let out_path = allocate_staged_export(&out_name, None);
+                        let out_path = allocate_staged_export(&out_name, ExportDelivery::SaveToDevice);
                         if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
                             if let TabEngine::Slide(_, tx, _) = &tab.engine {
                                 let (req, _) = DeckControlRequest::new("app.export", json!({ "path": out_path }));
@@ -1010,6 +1030,53 @@ impl OfficeBreakPcSuite {
                             }
                         }
                     }
+                }
+            }
+            HomeAction::ShareNativeDoc { doc, bytes } => {
+                let mime = match doc.kind {
+                    SuiteKind::DocBreak => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    SuiteKind::EclipseBreak => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    SuiteKind::SlideBreak => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                };
+                if let Err(e) = android_saf_bridge::launch_share_file(&doc.name, mime, &bytes) {
+                    self.home.status_banner = Some(format!("Share failed: {e}"));
+                }
+            }
+            HomeAction::ShareLibraryDocAsPdf { doc, bytes } => {
+                let stem = std::path::Path::new(&doc.name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Document");
+                let pdf_name = format!("{stem}.pdf");
+                if doc.kind == SuiteKind::EclipseBreak {
+                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    self.home.status_banner = Some("Opened workbook — use File → Export PDF in Eclipse Break.".into());
+                } else {
+                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    self.show_home = true;
+                    self.pending_post_open_export = Some((
+                        2,
+                        doc.kind,
+                        pdf_name,
+                        ExportDelivery::ShareSheet("application/pdf".into()),
+                    ));
+                    self.home.status_banner = Some(format!("Converting '{}' to PDF...", doc.name));
+                }
+            }
+            HomeAction::PrintLibraryDoc { doc, bytes } => {
+                let stem = std::path::Path::new(&doc.name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Document");
+                let pdf_name = format!("{stem}.pdf");
+                if doc.kind == SuiteKind::EclipseBreak {
+                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    self.home.status_banner = Some("Opened workbook — use File → Print in Eclipse Break.".into());
+                } else {
+                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    self.show_home = true;
+                    self.pending_post_open_export = Some((2, doc.kind, pdf_name, ExportDelivery::PrintPdf));
+                    self.home.status_banner = Some(format!("Preparing '{}' for Print Preview...", doc.name));
                 }
             }
             HomeAction::PrintActiveDoc(kind) => {
@@ -1029,11 +1096,11 @@ impl OfficeBreakPcSuite {
                 let fname = if name.contains('.') { name } else { format!("{name}.{}", kind.ext()) };
                 match kind {
                     SuiteKind::DocBreak => {
-                        let staged = allocate_staged_export(&fname, Some((kind, tag)));
+                        let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
                         self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({ "path": staged }));
                     }
                     SuiteKind::SlideBreak => {
-                        let staged = allocate_staged_export(&fname, Some((kind, tag)));
+                        let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
                         if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
                             if let TabEngine::Slide(_, tx, _) = &tab.engine {
                                 let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
@@ -1171,6 +1238,29 @@ impl eframe::App for OfficeBreakPcSuite {
                 TabEngine::Word(w, _, _) => w.logic(ctx),
                 TabEngine::Sheet(s, _, _) => s.logic(ctx),
                 TabEngine::Slide(d, _, _) => d.logic(ctx),
+            }
+        }
+        if let Some((delay, kind, pdf_name, delivery)) = self.pending_post_open_export.take() {
+            if delay > 0 {
+                self.pending_post_open_export = Some((delay - 1, kind, pdf_name, delivery));
+                ctx.request_repaint();
+            } else {
+                let staged = allocate_staged_export(&pdf_name, delivery);
+                match kind {
+                    SuiteKind::DocBreak => {
+                        self.send_cmd_to_active_or_kind(kind, "file.exportPdf", json!({ "path": staged }));
+                    }
+                    SuiteKind::SlideBreak => {
+                        if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
+                            if let TabEngine::Slide(_, tx, _) = &tab.engine {
+                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": staged }));
+                                let _ = tx.send(req);
+                            }
+                        }
+                    }
+                    SuiteKind::EclipseBreak => {}
+                }
+                ctx.request_repaint();
             }
         }
         ensure_unified_fonts(ctx, &self.unified_fonts);
