@@ -681,7 +681,7 @@ impl UnifiedHomeState {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(7, 2))
                         .show(hdr, |pill| {
-                            pill.label(RichText::new("v3.6.1").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                            pill.label(RichText::new("v3.6.2").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                         });
                 });
                 side.add_space(10.0);
@@ -783,7 +783,7 @@ impl UnifiedHomeState {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(bg_main).inner_margin(Margin::same(20)))
             .show(ui, |main| {
-                ScrollArea::vertical().id_salt("home_main_scroll").show(main, |ui| {
+                ScrollArea::vertical().id_salt("home_main_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(main, |ui| {
                     if let Some(msg) = self.status_banner.clone() {
                         egui::Frame::new()
                             .fill(Color32::from_rgb(23, 37, 84))
@@ -864,7 +864,7 @@ impl UnifiedHomeState {
                     w.separator();
                     w.add_space(8.0);
 
-                    ScrollArea::vertical().id_salt("ob_terms_scroll").max_height(330.0).show(w, |s| {
+                    ScrollArea::vertical().id_salt("ob_terms_scroll").max_height(330.0).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |s| {
                         let sections: &[(&str, &str)] = &[
                             (
                                 "1. Acceptance of Terms",
@@ -1168,7 +1168,7 @@ impl UnifiedHomeState {
                     w.add_space(16.0);
                     w.label(RichText::new("TEMPLATES & THEMES (DOC BREAK · ECLIPSE BREAK · SLIDE BREAK)").size(11.0).strong().color(text_dim));
                     w.add_space(8.0);
-                    ScrollArea::vertical().id_salt("create_modal_templates").max_height(280.0).show(w, |sc| {
+                    ScrollArea::vertical().id_salt("create_modal_templates").max_height(280.0).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |sc| {
                         egui::Grid::new("create_tpl_grid").num_columns(2).spacing(vec2(12.0, 10.0)).show(sc, |g| {
                             for (idx, tpl) in ALL_TEMPLATES.iter().enumerate() {
                                 let (badge, badge_col) = tpl.kind.badge();
@@ -1244,7 +1244,7 @@ impl UnifiedHomeState {
                     w.add_space(8.0);
                     w.separator();
                     w.add_space(10.0);
-                    ScrollArea::vertical().id_salt("settings_modal_scroll").show(w, |s| {
+                    ScrollArea::vertical().id_salt("settings_modal_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |s| {
                         s.horizontal(|h| {
                             h.vertical(|v| {
                                 v.label(RichText::new("AutoSave Projects").strong().color(text_main));
@@ -1333,7 +1333,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.1 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.2 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1484,12 +1484,30 @@ impl UnifiedHomeState {
         if let Some(doc) = self.delete_target.clone() {
             egui::Window::new("Delete Document?")
                 .order(egui::Order::Foreground)
-                .frame(self.dark_modal_frame())
+                .title_bar(false)
+                .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_delete", true))
                 .collapsible(false)
                 .resizable(false)
+                .min_width(340.0)
+                .max_width(380.0)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
-                    w.label(format!("Delete \"{}\" ({:.1} KB)?", doc.name, doc.size_bytes as f64 / 1024.0));
+                    Self::apply_dark_hub_visuals(w);
+                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) {
+                        molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion);
+                    }
+                    w.horizontal(|hdr| {
+                        hdr.label(RichText::new("Delete Document?").size(16.5).strong().color(text_main));
+                        hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(text_dim)).frame(false)).clicked() {
+                                self.delete_target = None;
+                            }
+                        });
+                    });
+                    w.add_space(6.0);
+                    w.separator();
+                    w.add_space(8.0);
+                    w.label(RichText::new(format!("Delete \"{}\" ({:.1} KB)?", doc.name, doc.size_bytes as f64 / 1024.0)).color(text_dim));
                     w.add_space(8.0);
                     w.horizontal(|h| {
                         if h.button("Cancel").clicked() {
@@ -1517,11 +1535,29 @@ impl UnifiedHomeState {
             let mut commit = false;
             egui::Window::new("Rename Document")
                 .order(egui::Order::Foreground)
-                .frame(self.dark_modal_frame())
+                .title_bar(false)
+                .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_rename", true))
                 .collapsible(false)
                 .resizable(false)
+                .min_width(340.0)
+                .max_width(380.0)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
+                    Self::apply_dark_hub_visuals(w);
+                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) {
+                        molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion);
+                    }
+                    w.horizontal(|hdr| {
+                        hdr.label(RichText::new("Rename Document").size(16.5).strong().color(text_main));
+                        hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(text_dim)).frame(false)).clicked() {
+                                keep_open = false;
+                            }
+                        });
+                    });
+                    w.add_space(6.0);
+                    w.separator();
+                    w.add_space(8.0);
                     w.text_edit_singleline(&mut draft);
                     w.add_space(8.0);
                     w.horizontal(|h| {
@@ -1617,7 +1653,7 @@ impl UnifiedHomeState {
 
         ui.add_space(10.0);
         let q = self.search_query.trim().to_lowercase();
-        ScrollArea::horizontal().id_salt("templates_strip").show(ui, |strip| {
+        ScrollArea::horizontal().id_salt("templates_strip").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |strip| {
             strip.horizontal(|h| {
                 h.spacing_mut().item_spacing.x = 12.0;
                 for tpl in ALL_TEMPLATES {
@@ -2038,7 +2074,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.6.1 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.6.2 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

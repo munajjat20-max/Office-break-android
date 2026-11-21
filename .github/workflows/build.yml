@@ -95,15 +95,17 @@ jobs:
               echo "ERROR: APK certificate SHA-256 ($ACTUAL) does not match expected ($EXPECTED)"
               exit 1
             fi
-            cp "$APK_PATH" "../OfficeBreak-v2_6_6.apk"
+            VER=$(grep -oE 'versionName\s+"[^"]+"' app/build.gradle | head -n 1 | cut -d'"' -f2)
+            echo "APP_VERSION=$VER" >> $GITHUB_ENV
+            cp "$APK_PATH" "../OfficeBreak-v${VER}-Release.apk"
           fi
 
       - name: Upload Signed Release APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: OfficeBreak-v2_6_6-Release
-          path: OfficeBreak-v2_6_6.apk
+          name: OfficeBreak-v${{ env.APP_VERSION }}-Release
+          path: OfficeBreak-v${{ env.APP_VERSION }}-Release.apk
 
   debug:
     name: Assemble Debug APK (Fast ARM64)
@@ -156,12 +158,29 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Decode Keystore from Secret (Consistent In-Place Updates)
+        env:
+          OB_KEYSTORE_B64: ${{ secrets.OB_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$OB_KEYSTORE_B64" ]; then
+            echo "$OB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenithal-release.p12"
+            echo "OB_KEYSTORE_PATH=$RUNNER_TEMP/zenithal-release.p12" >> $GITHUB_ENV
+          fi
+
       - name: Assemble Debug APK
+        env:
+          OB_KEYSTORE_PASSWORD: ${{ secrets.OB_KEYSTORE_PASSWORD }}
+          OB_KEY_ALIAS: ${{ secrets.OB_KEY_ALIAS || 'zenithal' }}
+          OB_KEY_PASSWORD: ${{ secrets.OB_KEY_PASSWORD }}
         run: |
           gradle assembleDebug --stacktrace
+          VER=$(grep -oE 'versionName\s+"[^"]+"' app/build.gradle | head -n 1 | cut -d'"' -f2)
+          echo "APP_VERSION=$VER" >> $GITHUB_ENV
+          cp "app/build/outputs/apk/debug/app-debug.apk" "../OfficeBreak-v${VER}-Debug.apk"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: OfficeBreak-v2_6_6-Debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: OfficeBreak-v${{ env.APP_VERSION }}-Debug
+          path: OfficeBreak-v${{ env.APP_VERSION }}-Debug.apk
+
