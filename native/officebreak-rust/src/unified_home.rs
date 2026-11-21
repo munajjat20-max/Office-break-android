@@ -981,10 +981,14 @@ impl UnifiedHomeState {
                                 .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }))
                                 .corner_radius(CornerRadius::same(14));
                                 if wrap.add(btn).clicked() {
+                                    let mut moved_name: Option<String> = None;
                                     if let Some(d) = self.docs.iter_mut().find(|d| d.id == target_id) {
                                         d.tag = (*tag_name).to_string();
+                                        moved_name = Some(d.name.clone());
+                                    }
+                                    if let Some(name) = moved_name {
                                         self.save_index();
-                                        self.status_banner = Some(format!("Moved '{}' to {}", d.name, tag_name));
+                                        self.status_banner = Some(format!("Moved '{}' to {}", name, tag_name));
                                     }
                                     keep_open = false;
                                 }
