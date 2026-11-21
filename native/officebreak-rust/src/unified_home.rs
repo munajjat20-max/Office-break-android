@@ -650,7 +650,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.4.4").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                                pill.label(RichText::new("v3.4.5").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                             if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
@@ -1251,7 +1251,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.4 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.5 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1951,7 +1951,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.4.4 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.4.5 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

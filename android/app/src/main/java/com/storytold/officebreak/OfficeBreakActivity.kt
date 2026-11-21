@@ -306,7 +306,7 @@ class OfficeBreakActivity : NativeActivity() {
 
     @Suppress("unused")
     fun launchSavePicker(suggestedName: String, bytes: ByteArray) {
-        pendingSaveName = suggestedName.ifBlank { "Document.docx" }
+        pendingSaveName = File(suggestedName).name.replace(Regex("^ob_\\d+_"), "").ifBlank { "Document.docx" }
         pendingSaveBytes = bytes
         val mime = OfficeBreakFileRouter.mimeForFilename(pendingSaveName)
         runOnUiThread {

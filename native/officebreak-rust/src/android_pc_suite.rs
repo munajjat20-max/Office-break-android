@@ -109,6 +109,24 @@ fn staged_exports() -> &'static Mutex<Vec<StagedExport>> {
     PENDING_EXPORTS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+fn clean_export_filename(raw: &str) -> String {
+    let base = Path::new(raw)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(raw);
+    if let Some(rest) = base.strip_prefix("ob_") {
+        if let Some(idx) = rest.find('_') {
+            if !rest[..idx].is_empty() && rest[..idx].chars().all(|c| c.is_ascii_digit()) {
+                let trimmed = &rest[idx + 1..];
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            }
+        }
+    }
+    base.to_string()
+}
+
 fn allocate_staged_export(name: &str, delivery: ExportDelivery) -> String {
     let seq = NEXT_EXPORT_SEQ.fetch_add(1, Ordering::Relaxed);
     let safe_name: String = name
@@ -296,7 +314,8 @@ fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
         Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     word_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        android_saf_bridge::launch_save_picker(name, bytes)
+        let clean = clean_export_filename(name);
+        android_saf_bridge::launch_save_picker(&clean, bytes)
     }));
     word_services.print_native = Some(Box::new(|pdf_bytes: Vec<u8>, _settings, _collate, _opts| {
         let (tx, rx) = mpsc::channel();
@@ -335,7 +354,8 @@ fn build_grid_app(
         Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     grid_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        let _ = android_saf_bridge::launch_save_picker(name, bytes);
+        let _ = let clean = clean_export_filename(name);
+        android_saf_bridge::launch_save_picker(&clean, bytes);
     }));
 
     let mut gs = GridSession::new();
@@ -368,7 +388,8 @@ fn build_slide_app(ctx: &egui::Context) -> (SlideApp, mpsc::Sender<DeckControlRe
         Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     deck_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        let _ = android_saf_bridge::launch_save_picker(name, bytes);
+        let _ = let clean = clean_export_filename(name);
+        android_saf_bridge::launch_save_picker(&clean, bytes);
     }));
     deckcraft_ui_egui::install_ime_pass_hooks(ctx);
     let (deck_tx, deck_rx) = mpsc::channel::<DeckControlRequest>();
