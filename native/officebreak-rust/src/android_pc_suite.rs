@@ -31,7 +31,7 @@ use wordcraft_ui_egui::{
 use crate::android_saf_bridge::{
     self, NativeBridgeEvent, APP_DOC_BREAK, APP_ECLIPSE_BREAK, APP_SLIDE_BREAK,
 };
-use crate::molten_silica::SilicaPalette;
+use crate::molten_silica::{self, SilicaPalette};
 use crate::unified_home::{AppThemeChoice, HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
 
 const MAX_TABS: usize = 6;
@@ -1269,7 +1269,7 @@ impl OfficeBreakPcSuite {
             .fixed_pos(anchor)
             .order(Order::Foreground)
             .show(ctx, |ui| {
-                SilicaPalette::new(self.home.options.reduce_glass)
+                SilicaPalette::from_tier(self.home.effective_silica_tier())
                     .floating_bar_frame()
                     .show(ui, |bar| {
                         bar.horizontal(|h| {
@@ -1395,7 +1395,8 @@ impl eframe::App for OfficeBreakPcSuite {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let top_pad = android_saf_bridge::inset_top_dp().max(24) as i8;
-        let pal = SilicaPalette::new(self.home.options.reduce_glass);
+        let tier = self.home.effective_silica_tier();
+        let pal = SilicaPalette::from_tier(tier);
         let top_bg = pal.bg_topbar;
 
         egui::Panel::top("office_break_suite_switcher")
@@ -1522,7 +1523,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                             } else {
                                                 Stroke::new(1.0, Color32::from_rgb(42, 56, 88))
                                             };
-                                            egui::Frame::new()
+                                            let pill_resp = egui::Frame::new()
                                                 .fill(fill)
                                                 .stroke(stroke)
                                                 .corner_radius(CornerRadius::same(16))
@@ -1570,7 +1571,17 @@ impl eframe::App for OfficeBreakPcSuite {
                                                             close_idx = Some(i);
                                                         }
                                                     });
-                                                });
+                                                })
+                                                .response;
+                                            if is_active {
+                                                molten_silica::paint_sliding_tab_highlight(
+                                                    th,
+                                                    pill_resp.rect,
+                                                    badge_col,
+                                                    tier,
+                                                    self.home.options.reduce_motion,
+                                                );
+                                            }
                                         }
                                     }
                                 });

@@ -10,7 +10,7 @@ use egui::{
 use serde::{Deserialize, Serialize};
 
 use crate::android_saf_bridge;
-use crate::molten_silica::{self, SilicaPalette};
+use crate::molten_silica::{self, GlassMotion, SilicaPalette, SilicaTier};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum SuiteKind {
@@ -101,6 +101,12 @@ pub struct SuiteOptions {
     pub sheet_theme: AppThemeChoice,
     #[serde(default)]
     pub accepted_terms_v1: bool,
+    #[serde(default)]
+    pub modal_dim_backdrop: bool,
+    #[serde(default)]
+    pub reduce_motion: bool,
+    #[serde(default)]
+    pub silica_tier: SilicaTier,
 }
 
 impl Default for SuiteOptions {
@@ -115,6 +121,9 @@ impl Default for SuiteOptions {
             slide_theme: AppThemeChoice::System,
             sheet_theme: AppThemeChoice::System,
             accepted_terms_v1: false,
+            modal_dim_backdrop: false,
+            reduce_motion: false,
+            silica_tier: SilicaTier::Frost,
         }
     }
 }
@@ -438,8 +447,22 @@ impl UnifiedHomeState {
         let _ = fs::write(self.data_dir.join("recovery").join(format!("{fname}.meta")), name);
     }
 
+    pub fn effective_silica_tier(&self) -> SilicaTier {
+        if self.options.reduce_glass {
+            SilicaTier::Solid
+        } else {
+            self.options.silica_tier
+        }
+    }
+
+    fn dark_modal_frame_animated(&self, ctx: &egui::Context, id_salt: &str, open: bool) -> egui::Frame {
+        let tier = self.effective_silica_tier();
+        let motion = molten_silica::modal_motion(ctx, id_salt, open, self.options.reduce_motion);
+        SilicaPalette::from_tier(tier).modal_frame(motion)
+    }
+
     fn dark_modal_frame(&self) -> egui::Frame {
-        SilicaPalette::new(self.options.reduce_glass).modal_frame()
+        SilicaPalette::from_tier(self.effective_silica_tier()).modal_frame(GlassMotion::default())
     }
 
     fn apply_dark_hub_visuals(ui: &mut Ui) {
@@ -619,9 +642,10 @@ impl UnifiedHomeState {
         let prev_visuals = ui.style().visuals.clone();
         Self::apply_dark_hub_visuals(ui);
 
-        let bg_main = if self.options.reduce_glass { Color32::from_rgb(10, 15, 28) } else { Color32::TRANSPARENT };
-        molten_silica::paint_ambient_backdrop(ui.ctx(), self.options.reduce_glass);
-        let pal = SilicaPalette::new(self.options.reduce_glass);
+        let bg_main = if tier.is_solid() { pal.bg_canvas } else { Color32::TRANSPARENT };
+        let tier = self.effective_silica_tier();
+        molten_silica::paint_ambient_backdrop(ui.ctx(), tier, self.options.reduce_motion);
+        let pal = SilicaPalette::from_tier(tier);
         let bg_sidebar = pal.bg_sidebar;
         let bg_card = pal.bg_card;
         let border_col = pal.border_subtle;
@@ -658,7 +682,7 @@ impl UnifiedHomeState {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(7, 2))
                         .show(hdr, |pill| {
-                            pill.label(RichText::new("v3.5.0").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                            pill.label(RichText::new("v3.5.2").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                         });
                 });
                 side.add_space(10.0);
@@ -675,7 +699,8 @@ impl UnifiedHomeState {
                     .min_size(vec2(s.available_width(), 38.0))
                     .corner_radius(CornerRadius::same(10));
                     let create_resp = s.add(create_btn);
-                    molten_silica::paint_specular_top_rim(s, create_resp.rect, 10.0, self.options.reduce_glass);
+                    molten_silica::paint_specular_top_rim(s, create_resp.rect, 10.0, tier.is_solid(), self.options.reduce_motion);
+                    molten_silica::paint_button_press_feedback(s, &create_resp, 10, tier, self.options.reduce_motion);
                     if create_resp.clicked() {
                         self.show_create_modal = true;
                     }
@@ -799,7 +824,7 @@ impl UnifiedHomeState {
 
 
         let any_modal_open = !self.options.accepted_terms_v1 || self.has_open_modal();
-        molten_silica::paint_modal_scrim(ui.ctx(), any_modal_open, self.options.reduce_glass);
+        molten_silica::render_modal_blocker(ui.ctx(), any_modal_open, self.options.modal_dim_backdrop, tier, self.options.reduce_motion);
 
         // First-run Terms & Conditions and Open-Source Licenses Agreement (shown once)
         if !self.options.accepted_terms_v1 || self.show_terms_review {
@@ -813,6 +838,7 @@ impl UnifiedHomeState {
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
+                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
                     w.horizontal(|hdr| {
                         hdr.label(
                             RichText::new("Terms & Conditions and Open-Source Licenses")
@@ -935,12 +961,13 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(self.dark_modal_frame())
+                .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_share", true))
                 .min_width(420.0)
                 .max_width(420.0)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
+                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
                     w.horizontal(|hdr| {
                         hdr.vertical(|vh| {
                             vh.label(RichText::new("Share & Print").size(18.0).strong().color(text_main));
@@ -1057,11 +1084,12 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(self.dark_modal_frame())
+                .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_create", true))
                 .fixed_size(vec2(540.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
+                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
                     w.horizontal(|hdr| {
                         hdr.label(RichText::new("Create").size(18.0).strong().color(text_main));
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1196,11 +1224,12 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(self.dark_modal_frame())
+                .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_settings", true))
                 .fixed_size(vec2(560.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
+                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
                     w.horizontal(|hdr| {
                         hdr.label(RichText::new("⚙  Settings").size(18.0).strong().color(text_main));
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1230,11 +1259,48 @@ impl UnifiedHomeState {
 
                         s.horizontal(|h| {
                             h.vertical(|v| {
-                                v.label(RichText::new("Reduce Glass Effects (T0 Solid)").strong().color(text_main));
-                                v.label(RichText::new("Molten Silica Glass is active by default. Enable for flat solid surfaces & lower GPU load.").size(11.5).color(text_dim));
+                                v.set_max_width(250.0);
+                                v.label(RichText::new("Molten Silica Quality").strong().color(text_main));
+                                v.label(RichText::new("Choose glass tier: Solid, Clear, Frost, or Lens.").size(11.5).color(text_dim));
                             });
                             h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                if rt.checkbox(&mut self.options.reduce_glass, "").changed() {
+                                for t_choice in [SilicaTier::Lens, SilicaTier::Frost, SilicaTier::Clear, SilicaTier::Solid] {
+                                    let active_t = self.effective_silica_tier() == t_choice;
+                                    let btn = egui::Button::new(
+                                        RichText::new(t_choice.label())
+                                            .size(11.5)
+                                            .color(if active_t { Color32::WHITE } else { text_dim }),
+                                    )
+                                    .fill(if active_t { accent_blue } else { Color32::from_rgb(24, 33, 56) })
+                                    .corner_radius(CornerRadius::same(6));
+                                    if rt.add(btn).clicked() {
+                                        self.options.silica_tier = t_choice;
+                                        self.options.reduce_glass = t_choice.is_solid();
+                                        dirty = true;
+                                    }
+                                }
+                            });
+                        });
+                        s.add_space(10.0);
+                        s.horizontal(|h| {
+                            h.vertical(|v| {
+                                v.label(RichText::new("Reduce Motion").strong().color(text_main));
+                                v.label(RichText::new("Disable ambient orb drift, shimmer, and transition animations.").size(11.5).color(text_dim));
+                            });
+                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.checkbox(&mut self.options.reduce_motion, "").changed() {
+                                    dirty = true;
+                                }
+                            });
+                        });
+                        s.add_space(10.0);
+                        s.horizontal(|h| {
+                            h.vertical(|v| {
+                                v.label(RichText::new("Dim Background Behind Dialogs").strong().color(text_main));
+                                v.label(RichText::new("Optional accessibility scrim when modals are open (off by default).").size(11.5).color(text_dim));
+                            });
+                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.checkbox(&mut self.options.modal_dim_backdrop, "").changed() {
                                     dirty = true;
                                 }
                             });
@@ -1264,7 +1330,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.5.0 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.5.2 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1342,6 +1408,7 @@ impl UnifiedHomeState {
                     .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                     .show(ui.ctx(), |w| {
                         Self::apply_dark_hub_visuals(w);
+                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
                         w.horizontal(|hdr| {
                             hdr.label(RichText::new(&doc_snapshot.name).size(15.5).strong().color(text_main));
                             hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1965,7 +2032,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.5.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.5.2 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));
