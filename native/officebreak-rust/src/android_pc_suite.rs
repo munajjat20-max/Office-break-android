@@ -1033,13 +1033,43 @@ impl OfficeBreakPcSuite {
                 }
             }
             HomeAction::ShareNativeDoc { doc, bytes } => {
-                let mime = match doc.kind {
-                    SuiteKind::DocBreak => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    SuiteKind::EclipseBreak => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    SuiteKind::SlideBreak => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                };
-                if let Err(e) = android_saf_bridge::launch_share_file(&doc.name, mime, &bytes) {
-                    self.home.status_banner = Some(format!("Share failed: {e}"));
+                let open_idx = self
+                    .tabs
+                    .iter()
+                    .position(|t| t.kind == doc.kind && t.title == doc.name)
+                    .or_else(|| self.tabs.iter().position(|t| t.kind == doc.kind));
+
+                if let Some(idx) = open_idx {
+                    self.active_tab_idx = Some(idx);
+                    match doc.kind {
+                        SuiteKind::DocBreak => {
+                            let staged = allocate_staged_export(&doc.name, ExportDelivery::SaveToDevice);
+                            self.send_cmd_to_active_or_kind(doc.kind, "file.saveAs", json!({ "path": staged }));
+                            self.home.status_banner = Some(format!("Saving '{}' via Android Files...", doc.name));
+                        }
+                        SuiteKind::SlideBreak => {
+                            let staged = allocate_staged_export(&doc.name, ExportDelivery::SaveToDevice);
+                            if let TabEngine::Slide(_, tx, _) = &self.tabs[idx].engine {
+                                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
+                                let _ = tx.send(req);
+                            }
+                            self.home.status_banner = Some(format!("Saving '{}' via Android Files...", doc.name));
+                        }
+                        SuiteKind::EclipseBreak => {
+                            if !bytes.is_empty() {
+                                let _ = android_saf_bridge::launch_save_picker(&doc.name, &bytes);
+                            } else {
+                                self.show_home = false;
+                                self.home.status_banner = Some("Use File → Save As inside Eclipse Break to save your workbook.".into());
+                            }
+                        }
+                    }
+                } else if !bytes.is_empty() {
+                    if let Err(e) = android_saf_bridge::launch_save_picker(&doc.name, &bytes) {
+                        self.home.status_banner = Some(format!("Save failed: {e}"));
+                    }
+                } else {
+                    self.home.status_banner = Some(format!("Open '{}' first so it can be saved.", doc.name));
                 }
             }
             HomeAction::ShareLibraryDocAsPdf { doc, bytes } => {
@@ -1048,19 +1078,43 @@ impl OfficeBreakPcSuite {
                     .and_then(|s| s.to_str())
                     .unwrap_or("Document");
                 let pdf_name = format!("{stem}.pdf");
+                let open_idx = self
+                    .tabs
+                    .iter()
+                    .position(|t| t.kind == doc.kind && t.title == doc.name)
+                    .or_else(|| self.tabs.iter().position(|t| t.kind == doc.kind));
+
                 if doc.kind == SuiteKind::EclipseBreak {
-                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    if let Some(idx) = open_idx {
+                        self.active_tab_idx = Some(idx);
+                        self.show_home = false;
+                    } else if !bytes.is_empty() {
+                        self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    }
                     self.home.status_banner = Some("Opened workbook — use File → Export PDF in Eclipse Break.".into());
-                } else {
+                } else if let Some(idx) = open_idx {
+                    self.active_tab_idx = Some(idx);
+                    let staged = allocate_staged_export(&pdf_name, ExportDelivery::SaveToDevice);
+                    match doc.kind {
+                        SuiteKind::DocBreak => {
+                            self.send_cmd_to_active_or_kind(doc.kind, "file.exportPdf", json!({ "path": staged }));
+                        }
+                        SuiteKind::SlideBreak => {
+                            if let TabEngine::Slide(_, tx, _) = &self.tabs[idx].engine {
+                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": staged }));
+                                let _ = tx.send(req);
+                            }
+                        }
+                        SuiteKind::EclipseBreak => {}
+                    }
+                    self.home.status_banner = Some(format!("Exporting '{}' to PDF...", doc.name));
+                } else if !bytes.is_empty() {
                     self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
                     self.show_home = true;
-                    self.pending_post_open_export = Some((
-                        2,
-                        doc.kind,
-                        pdf_name,
-                        ExportDelivery::ShareSheet("application/pdf".into()),
-                    ));
+                    self.pending_post_open_export = Some((2, doc.kind, pdf_name, ExportDelivery::SaveToDevice));
                     self.home.status_banner = Some(format!("Converting '{}' to PDF...", doc.name));
+                } else {
+                    self.home.status_banner = Some(format!("Open '{}' first to export it as PDF.", doc.name));
                 }
             }
             HomeAction::PrintLibraryDoc { doc, bytes } => {
@@ -1069,14 +1123,43 @@ impl OfficeBreakPcSuite {
                     .and_then(|s| s.to_str())
                     .unwrap_or("Document");
                 let pdf_name = format!("{stem}.pdf");
+                let open_idx = self
+                    .tabs
+                    .iter()
+                    .position(|t| t.kind == doc.kind && t.title == doc.name)
+                    .or_else(|| self.tabs.iter().position(|t| t.kind == doc.kind));
+
                 if doc.kind == SuiteKind::EclipseBreak {
-                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    if let Some(idx) = open_idx {
+                        self.active_tab_idx = Some(idx);
+                        self.show_home = false;
+                    } else if !bytes.is_empty() {
+                        self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
+                    }
                     self.home.status_banner = Some("Opened workbook — use File → Print in Eclipse Break.".into());
-                } else {
+                } else if let Some(idx) = open_idx {
+                    self.active_tab_idx = Some(idx);
+                    let staged = allocate_staged_export(&pdf_name, ExportDelivery::PrintPdf);
+                    match doc.kind {
+                        SuiteKind::DocBreak => {
+                            self.send_cmd_to_active_or_kind(doc.kind, "file.exportPdf", json!({ "path": staged }));
+                        }
+                        SuiteKind::SlideBreak => {
+                            if let TabEngine::Slide(_, tx, _) = &self.tabs[idx].engine {
+                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": staged }));
+                                let _ = tx.send(req);
+                            }
+                        }
+                        SuiteKind::EclipseBreak => {}
+                    }
+                    self.home.status_banner = Some(format!("Preparing '{}' for Print Preview...", doc.name));
+                } else if !bytes.is_empty() {
                     self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
                     self.show_home = true;
                     self.pending_post_open_export = Some((2, doc.kind, pdf_name, ExportDelivery::PrintPdf));
                     self.home.status_banner = Some(format!("Preparing '{}' for Print Preview...", doc.name));
+                } else {
+                    self.home.status_banner = Some(format!("Open '{}' first to print it.", doc.name));
                 }
             }
             HomeAction::PrintActiveDoc(kind) => {

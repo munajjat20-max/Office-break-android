@@ -479,6 +479,34 @@ impl UnifiedHomeState {
         resp
     }
 
+    fn paint_dots_icon(ui: &mut Ui, color: Color32) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let p = ui.painter();
+            let c = rect.center();
+            let col = if resp.hovered() { Color32::WHITE } else { color };
+            p.circle_filled(egui::pos2(c.x, c.y - 5.0), 1.8, col);
+            p.circle_filled(egui::pos2(c.x, c.y), 1.8, col);
+            p.circle_filled(egui::pos2(c.x, c.y + 5.0), 1.8, col);
+        }
+        resp
+    }
+
+    fn paint_square_badge(ui: &mut Ui, bg: Color32, text: &str, font_size: f32) {
+        let (rect, _) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let p = ui.painter();
+            p.rect_filled(rect, CornerRadius::same(10), bg);
+            p.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(font_size),
+                Color32::WHITE,
+            );
+        }
+    }
+
     fn paint_printer_badge(ui: &mut Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::hover());
         if ui.is_rect_visible(rect) {
@@ -622,7 +650,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.4.3").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                                pill.label(RichText::new("v3.4.4").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                             if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
@@ -885,9 +913,9 @@ impl UnifiedHomeState {
             let mut keep_open = true;
             let (badge_txt, badge_col) = share_doc.kind.badge();
             let (native_title, native_sub) = match share_doc.kind {
-                SuiteKind::DocBreak => ("Doc Break Document (.docx)", "Share editable Doc Break file"),
-                SuiteKind::EclipseBreak => ("Eclipse Break Workbook (.xlsx)", "Share editable Eclipse Break file"),
-                SuiteKind::SlideBreak => ("Slide Break Presentation (.pptx)", "Share editable Slide Break file"),
+                SuiteKind::DocBreak => ("Doc Break Document (.docx)", "Save editable Doc Break file to storage"),
+                SuiteKind::EclipseBreak => ("Eclipse Break Workbook (.xlsx)", "Save editable Eclipse Break file to storage"),
+                SuiteKind::SlideBreak => ("Slide Break Presentation (.pptx)", "Save editable Slide Break file to storage"),
             };
 
             egui::Window::new("Share & Print")
@@ -895,7 +923,7 @@ impl UnifiedHomeState {
                 .collapsible(false)
                 .resizable(false)
                 .frame(Self::dark_modal_frame())
-                .fixed_size(vec2(420.0, 326.0))
+                .fixed_width(420.0)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
@@ -914,7 +942,7 @@ impl UnifiedHomeState {
                     w.separator();
                     w.add_space(12.0);
 
-                    // Card 1: Native editable format
+                    // Card 1: Native editable format via SAF
                     let c1 = egui::Frame::new()
                         .fill(bg_card)
                         .stroke(Stroke::new(1.0, border_col))
@@ -922,14 +950,8 @@ impl UnifiedHomeState {
                         .inner_margin(Margin::symmetric(14, 12))
                         .show(w, |c| {
                             c.set_width(386.0);
-                            c.horizontal_centered(|h| {
-                                egui::Frame::new()
-                                    .fill(badge_col)
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::symmetric(12, 9))
-                                    .show(h, |b| {
-                                        b.label(RichText::new(badge_txt).strong().size(16.0).color(Color32::WHITE));
-                                    });
+                            c.horizontal(|h| {
+                                Self::paint_square_badge(h, badge_col, badge_txt, 16.0);
                                 h.add_space(10.0);
                                 h.vertical(|v| {
                                     v.label(RichText::new(native_title).strong().size(14.5).color(text_main));
@@ -943,17 +965,14 @@ impl UnifiedHomeState {
                         .response
                         .interact(egui::Sense::click());
                     if c1.clicked() {
-                        if let Ok(bytes) = fs::read(self.data_dir.join(&share_doc.file_rel)) {
-                            action = HomeAction::ShareNativeDoc { doc: share_doc.clone(), bytes };
-                        } else {
-                            self.status_banner = Some(format!("Could not read '{}' from local storage.", share_doc.name));
-                        }
+                        let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
+                        action = HomeAction::ShareNativeDoc { doc: share_doc.clone(), bytes };
                         keep_open = false;
                     }
 
                     w.add_space(10.0);
 
-                    // Card 2: PDF Document (.pdf)
+                    // Card 2: PDF Document (.pdf) via SAF
                     let c2 = egui::Frame::new()
                         .fill(bg_card)
                         .stroke(Stroke::new(1.0, border_col))
@@ -961,18 +980,12 @@ impl UnifiedHomeState {
                         .inner_margin(Margin::symmetric(14, 12))
                         .show(w, |c| {
                             c.set_width(386.0);
-                            c.horizontal_centered(|h| {
-                                egui::Frame::new()
-                                    .fill(Color32::from_rgb(220, 38, 38))
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::symmetric(7, 10))
-                                    .show(h, |b| {
-                                        b.label(RichText::new("PDF").strong().size(12.5).color(Color32::WHITE));
-                                    });
+                            c.horizontal(|h| {
+                                Self::paint_square_badge(h, Color32::from_rgb(220, 38, 38), "PDF", 12.5);
                                 h.add_space(10.0);
                                 h.vertical(|v| {
                                     v.label(RichText::new("PDF Document (.pdf)").strong().size(14.5).color(text_main));
-                                    v.label(RichText::new("Convert and share as a universal read-only PDF").size(12.0).color(text_dim));
+                                    v.label(RichText::new("Convert and save as a universal read-only PDF").size(12.0).color(text_dim));
                                 });
                                 h.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                     rt.label(RichText::new(">").size(16.0).color(text_dim));
@@ -982,11 +995,8 @@ impl UnifiedHomeState {
                         .response
                         .interact(egui::Sense::click());
                     if c2.clicked() {
-                        if let Ok(bytes) = fs::read(self.data_dir.join(&share_doc.file_rel)) {
-                            action = HomeAction::ShareLibraryDocAsPdf { doc: share_doc.clone(), bytes };
-                        } else {
-                            self.status_banner = Some(format!("Could not read '{}' from local storage.", share_doc.name));
-                        }
+                        let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
+                        action = HomeAction::ShareLibraryDocAsPdf { doc: share_doc.clone(), bytes };
                         keep_open = false;
                     }
 
@@ -1000,7 +1010,7 @@ impl UnifiedHomeState {
                         .inner_margin(Margin::symmetric(14, 12))
                         .show(w, |c| {
                             c.set_width(386.0);
-                            c.horizontal_centered(|h| {
+                            c.horizontal(|h| {
                                 Self::paint_printer_badge(h);
                                 h.add_space(10.0);
                                 h.vertical(|v| {
@@ -1015,11 +1025,8 @@ impl UnifiedHomeState {
                         .response
                         .interact(egui::Sense::click());
                     if c3.clicked() {
-                        if let Ok(bytes) = fs::read(self.data_dir.join(&share_doc.file_rel)) {
-                            action = HomeAction::PrintLibraryDoc { doc: share_doc.clone(), bytes };
-                        } else {
-                            self.status_banner = Some(format!("Could not read '{}' from local storage.", share_doc.name));
-                        }
+                        let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
+                        action = HomeAction::PrintLibraryDoc { doc: share_doc.clone(), bytes };
                         keep_open = false;
                     }
                 });
@@ -1243,7 +1250,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.3 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.4 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1683,7 +1690,7 @@ impl UnifiedHomeState {
                             h.label(RichText::new(format!("{:.1} KB", doc.size_bytes as f64 / 1024.0)).size(12.0).color(text_dim));
 
                             h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                if rt.add(egui::Button::new(RichText::new("⋮").size(15.0).strong().color(text_main)).corner_radius(CornerRadius::same(6))).clicked() {
+                                if Self::paint_dots_icon(rt, text_dim).on_hover_text("Move to section / actions").clicked() {
                                     self.menu_target_id = Some(doc.id.clone());
                                 }
                                 if rt.small_button("Delete").clicked() {
@@ -1943,7 +1950,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.4.3 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.4.4 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));
