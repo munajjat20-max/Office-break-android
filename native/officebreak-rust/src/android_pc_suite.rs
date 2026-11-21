@@ -282,7 +282,7 @@ fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
         let (tx, rx) = mpsc::channel::<FileDialogAnswer>();
         match req {
             FileDialogRequest::Save { name, .. } => {
-                let path = allocate_staged_export(&name, None);
+                let path = allocate_staged_export(&name, ExportDelivery::SaveToDevice);
                 let _ = tx.send(Ok(vec![path]));
             }
             FileDialogRequest::Open { purpose } | FileDialogRequest::OpenMany { purpose } => {
@@ -293,7 +293,7 @@ fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
         rx
     }));
     word_services.pick_save = Some(Box::new(|name: &str| {
-        Some(allocate_staged_export(name, None))
+        Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     word_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
         android_saf_bridge::launch_save_picker(name, bytes)
@@ -332,7 +332,7 @@ fn build_grid_app(
         android_saf_bridge::launch_open_picker(APP_ECLIPSE_BREAK, "picture", 1);
     }));
     grid_services.pick_save = Some(Box::new(|name: &str| {
-        Some(allocate_staged_export(name, None))
+        Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     grid_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
         let _ = android_saf_bridge::launch_save_picker(name, bytes);
@@ -365,7 +365,7 @@ fn build_slide_app(ctx: &egui::Context) -> (SlideApp, mpsc::Sender<DeckControlRe
         android_saf_bridge::launch_open_picker(APP_SLIDE_BREAK, purpose, req_id);
     }));
     deck_services.pick_save = Some(Box::new(|name: &str| {
-        Some(allocate_staged_export(name, None))
+        Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     deck_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
         let _ = android_saf_bridge::launch_save_picker(name, bytes);
