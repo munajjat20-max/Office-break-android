@@ -984,7 +984,7 @@ impl UnifiedHomeState {
                                     if let Some(d) = self.docs.iter_mut().find(|d| d.id == target_id) {
                                         d.tag = (*tag_name).to_string();
                                         self.save_index();
-                                        self.status_banner = Some(format!("Moved "{}" to {}", d.name, tag_name));
+                                        self.status_banner = Some(format!("Moved '{}' to {}", d.name, tag_name));
                                     }
                                     keep_open = false;
                                 }

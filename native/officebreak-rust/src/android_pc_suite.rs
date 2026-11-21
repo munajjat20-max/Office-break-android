@@ -16,7 +16,7 @@ use deckcraft_ui_egui::{
 use egui::{
     Align, Area, Color32, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, Layout,
     Margin, Modifiers, MouseWheelSource, MouseWheelUnit, Order, Pos2, RichText, ScrollArea, Stroke,
-    TouchId, TouchPhase, pos2, vec2,
+    TouchPhase, pos2, vec2,
 };
 use gridcraft_engine::{DocState as GridDocState, Session as GridSession, Trust as GridTrust};
 use gridcraft_ui_egui::{Inbox as GridInbox, Services as GridServices, SheetApp};
