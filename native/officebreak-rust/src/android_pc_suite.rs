@@ -354,8 +354,8 @@ fn build_grid_app(
         Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     grid_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        let _ = let clean = clean_export_filename(name);
-        android_saf_bridge::launch_save_picker(&clean, bytes);
+        let clean = clean_export_filename(name);
+        let _ = android_saf_bridge::launch_save_picker(&clean, bytes);
     }));
 
     let mut gs = GridSession::new();
@@ -388,8 +388,8 @@ fn build_slide_app(ctx: &egui::Context) -> (SlideApp, mpsc::Sender<DeckControlRe
         Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
     }));
     deck_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        let _ = let clean = clean_export_filename(name);
-        android_saf_bridge::launch_save_picker(&clean, bytes);
+        let clean = clean_export_filename(name);
+        let _ = android_saf_bridge::launch_save_picker(&clean, bytes);
     }));
     deckcraft_ui_egui::install_ime_pass_hooks(ctx);
     let (deck_tx, deck_rx) = mpsc::channel::<DeckControlRequest>();
