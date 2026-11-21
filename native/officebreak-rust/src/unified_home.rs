@@ -642,10 +642,10 @@ impl UnifiedHomeState {
         let prev_visuals = ui.style().visuals.clone();
         Self::apply_dark_hub_visuals(ui);
 
-        let bg_main = if tier.is_solid() { pal.bg_canvas } else { Color32::TRANSPARENT };
         let tier = self.effective_silica_tier();
         molten_silica::paint_ambient_backdrop(ui.ctx(), tier, self.options.reduce_motion);
         let pal = SilicaPalette::from_tier(tier);
+        let bg_main = if tier.is_solid() { pal.bg_canvas } else { Color32::TRANSPARENT };
         let bg_sidebar = pal.bg_sidebar;
         let bg_card = pal.bg_card;
         let border_col = pal.border_subtle;
