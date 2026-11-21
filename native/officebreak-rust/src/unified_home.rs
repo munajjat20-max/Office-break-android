@@ -541,7 +541,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.4.0").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                                pill.label(RichText::new("v3.4.1").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                             if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
@@ -700,56 +700,67 @@ impl UnifiedHomeState {
                     w.add_space(8.0);
                     w.separator();
                     w.add_space(10.0);
-                    egui::Grid::new("create_quick_grid").num_columns(2).spacing(vec2(12.0, 12.0)).show(w, |g| {
-                        let quick_items: &[(&str, Color32, &str, &str, Option<SuiteKind>)] = &[
+                    let quick_rows: &[&[(&str, Color32, &str, &str, Option<SuiteKind>)]] = &[
+                        &[
                             ("W", Color32::from_rgb(59, 130, 246), "New doc", "Doc Break (Word)", Some(SuiteKind::DocBreak)),
                             ("X", Color32::from_rgb(16, 185, 129), "New sheet", "Eclipse Break (Excel)", Some(SuiteKind::EclipseBreak)),
+                        ],
+                        &[
                             ("P", Color32::from_rgb(249, 115, 22), "New slide", "Slide Break (PowerPoint)", Some(SuiteKind::SlideBreak)),
-                            ("📁", Color32::from_rgb(148, 163, 184), "Import file", "Open from storage", None),
-                        ];
-                        for (idx, (badge, col, title, sub, kind_opt)) in quick_items.iter().enumerate() {
-                            let resp = egui::Frame::new()
-                                .fill(bg_card)
-                                .stroke(Stroke::new(1.0, border_col))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::same(12))
-                                .show(g, |c| {
-                                    c.set_width(226.0);
-                                    c.horizontal(|h| {
-                                        egui::Frame::new()
-                                            .fill(*col)
-                                            .corner_radius(CornerRadius::same(8))
-                                            .inner_margin(Margin::symmetric(10, 8))
-                                            .show(h, |b| {
-                                                b.label(RichText::new(*badge).strong().size(15.0).color(Color32::WHITE));
-                                            });
-                                        h.add_space(6.0);
-                                        h.vertical(|v| {
-                                            v.label(RichText::new(*title).strong().size(14.0).color(text_main));
-                                            v.label(RichText::new(*sub).size(11.5).color(text_dim));
-                                        });
-                                    });
-                                })
-                                .response
-                                .interact(egui::Sense::click());
-                            if resp.clicked() {
-                                if let Some(kind) = kind_opt {
-                                    action = HomeAction::LaunchTemplate {
-                                        kind: *kind,
-                                        param: if *kind == SuiteKind::SlideBreak { "" } else { "blank" },
-                                        is_theme: false,
-                                        title: format!("Document.{}", kind.ext()),
-                                    };
-                                } else {
-                                    action = HomeAction::ImportFromSaf;
-                                }
-                                self.show_create_modal = false;
-                            }
-                            if idx % 2 == 1 {
-                                g.end_row();
-                            }
+                            ("+", Color32::from_rgb(100, 116, 139), "Import file", "Open from storage", None),
+                        ],
+                    ];
+                    for (r_idx, row_items) in quick_rows.iter().enumerate() {
+                        if r_idx > 0 {
+                            w.add_space(10.0);
                         }
-                    });
+                        w.horizontal(|row| {
+                            for (c_idx, (badge, col, title, sub, kind_opt)) in row_items.iter().enumerate() {
+                                if c_idx > 0 {
+                                    row.add_space(12.0);
+                                }
+                                let resp = egui::Frame::new()
+                                    .fill(bg_card)
+                                    .stroke(Stroke::new(1.0, border_col))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::same(12))
+                                    .show(row, |c| {
+                                        c.set_min_size(vec2(226.0, 42.0));
+                                        c.set_max_width(226.0);
+                                        c.horizontal_centered(|h| {
+                                            egui::Frame::new()
+                                                .fill(*col)
+                                                .corner_radius(CornerRadius::same(8))
+                                                .inner_margin(Margin::symmetric(10, 8))
+                                                .show(h, |b| {
+                                                    b.set_min_width(14.0);
+                                                    b.label(RichText::new(*badge).strong().size(15.0).color(Color32::WHITE));
+                                                });
+                                            h.add_space(8.0);
+                                            h.vertical(|v| {
+                                                v.label(RichText::new(*title).strong().size(14.0).color(text_main));
+                                                v.label(RichText::new(*sub).size(11.5).color(text_dim));
+                                            });
+                                        });
+                                    })
+                                    .response
+                                    .interact(egui::Sense::click());
+                                if resp.clicked() {
+                                    if let Some(kind) = kind_opt {
+                                        action = HomeAction::LaunchTemplate {
+                                            kind: *kind,
+                                            param: if *kind == SuiteKind::SlideBreak { "" } else { "blank" },
+                                            is_theme: false,
+                                            title: format!("Document.{}", kind.ext()),
+                                        };
+                                    } else {
+                                        action = HomeAction::ImportFromSaf;
+                                    }
+                                    self.show_create_modal = false;
+                                }
+                            }
+                        });
+                    }
 
                     w.add_space(16.0);
                     w.label(RichText::new("TEMPLATES & THEMES (DOC BREAK · ECLIPSE BREAK · SLIDE BREAK)").size(11.0).strong().color(text_dim));
@@ -880,7 +891,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.0 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.1 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -889,7 +900,7 @@ impl UnifiedHomeState {
                         s.horizontal(|fh| {
                             fh.vertical(|fv| {
                                 fv.label(RichText::new("Typography & Fonts").strong().color(text_main));
-                                fv.label(RichText::new("24 authentic open-source fonts bundled + custom user fonts.").size(11.5).color(text_dim));
+                                fv.label(RichText::new("55 authentic open-source fonts (24 families) unified across all 3 apps + custom user fonts.").size(11.5).color(text_dim));
                             });
                             fh.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                 if rt.add(egui::Button::new(RichText::new("+ Add Font (.ttf/.otf)").size(12.0).color(Color32::WHITE)).fill(accent_blue).corner_radius(CornerRadius::same(8))).clicked() {
@@ -1583,7 +1594,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.4.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.4.1 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

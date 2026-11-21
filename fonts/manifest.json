@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "2.6.7",
-  "description": "Office Break Shared Font Library manifest — authentic open-source fonts only; no Microsoft fonts and no internal name-table rewriting.",
+  "version": "3.4.1",
+  "description": "Office Break Shared Font Library manifest \u2014 authentic open-source fonts only; no Microsoft fonts and no internal name-table rewriting.",
   "uiFallbackChain": [
     "Inter",
     "Roboto",
@@ -25,7 +25,12 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Inter by Rasmus Andersson (https://rsms.me/inter/)",
-      "roles": ["ui", "medium", "body", "cell"],
+      "roles": [
+        "ui",
+        "medium",
+        "body",
+        "cell"
+      ],
       "metricCompatibleWith": []
     },
     {
@@ -36,7 +41,13 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Inter by Rasmus Andersson (https://rsms.me/inter/)",
-      "roles": ["ui-bold", "semibold", "bold", "heading", "cell-bold"],
+      "roles": [
+        "ui-bold",
+        "semibold",
+        "bold",
+        "heading",
+        "cell-bold"
+      ],
       "metricCompatibleWith": []
     },
     {
@@ -47,8 +58,14 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Crosextra Carlito (metric-compatible with Calibri)",
-      "roles": ["body", "cell", "ui-fallback"],
-      "metricCompatibleWith": ["Calibri"]
+      "roles": [
+        "body",
+        "cell",
+        "ui-fallback"
+      ],
+      "metricCompatibleWith": [
+        "Calibri"
+      ]
     },
     {
       "family": "Carlito",
@@ -58,8 +75,13 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Crosextra Carlito (metric-compatible with Calibri)",
-      "roles": ["body-bold", "cell-bold"],
-      "metricCompatibleWith": ["Calibri"]
+      "roles": [
+        "body-bold",
+        "cell-bold"
+      ],
+      "metricCompatibleWith": [
+        "Calibri"
+      ]
     },
     {
       "family": "Carlito",
@@ -69,8 +91,14 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Crosextra Carlito (metric-compatible with Calibri)",
-      "roles": ["body-italic", "cell-italic", "math-italic"],
-      "metricCompatibleWith": ["Calibri"]
+      "roles": [
+        "body-italic",
+        "cell-italic",
+        "math-italic"
+      ],
+      "metricCompatibleWith": [
+        "Calibri"
+      ]
     },
     {
       "family": "Caladea",
@@ -80,8 +108,13 @@
       "license": "Apache-2.0",
       "licenseFile": "licenses/Apache-2.0.txt",
       "provenance": "Google Crosextra Caladea (metric-compatible with Cambria)",
-      "roles": ["serif", "math"],
-      "metricCompatibleWith": ["Cambria"]
+      "roles": [
+        "serif",
+        "math"
+      ],
+      "metricCompatibleWith": [
+        "Cambria"
+      ]
     },
     {
       "family": "Caladea",
@@ -91,8 +124,13 @@
       "license": "Apache-2.0",
       "licenseFile": "licenses/Apache-2.0.txt",
       "provenance": "Google Crosextra Caladea (metric-compatible with Cambria)",
-      "roles": ["serif-bold", "math-bold"],
-      "metricCompatibleWith": ["Cambria"]
+      "roles": [
+        "serif-bold",
+        "math-bold"
+      ],
+      "metricCompatibleWith": [
+        "Cambria"
+      ]
     },
     {
       "family": "Caladea",
@@ -102,8 +140,12 @@
       "license": "Apache-2.0",
       "licenseFile": "licenses/Apache-2.0.txt",
       "provenance": "Google Crosextra Caladea (metric-compatible with Cambria)",
-      "roles": ["serif-italic"],
-      "metricCompatibleWith": ["Cambria"]
+      "roles": [
+        "serif-italic"
+      ],
+      "metricCompatibleWith": [
+        "Cambria"
+      ]
     },
     {
       "family": "Liberation Sans",
@@ -113,8 +155,13 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Red Hat Liberation Fonts (metric-compatible with Arial)",
-      "roles": ["body", "ui-fallback"],
-      "metricCompatibleWith": ["Arial"]
+      "roles": [
+        "body",
+        "ui-fallback"
+      ],
+      "metricCompatibleWith": [
+        "Arial"
+      ]
     },
     {
       "family": "Liberation Sans",
@@ -124,8 +171,12 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Red Hat Liberation Fonts (metric-compatible with Arial)",
-      "roles": ["body-bold"],
-      "metricCompatibleWith": ["Arial"]
+      "roles": [
+        "body-bold"
+      ],
+      "metricCompatibleWith": [
+        "Arial"
+      ]
     },
     {
       "family": "Liberation Serif",
@@ -135,8 +186,12 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Red Hat Liberation Fonts (metric-compatible with Times New Roman)",
-      "roles": ["serif"],
-      "metricCompatibleWith": ["Times New Roman"]
+      "roles": [
+        "serif"
+      ],
+      "metricCompatibleWith": [
+        "Times New Roman"
+      ]
     },
     {
       "family": "Liberation Serif",
@@ -146,8 +201,12 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Red Hat Liberation Fonts (metric-compatible with Times New Roman)",
-      "roles": ["serif-bold"],
-      "metricCompatibleWith": ["Times New Roman"]
+      "roles": [
+        "serif-bold"
+      ],
+      "metricCompatibleWith": [
+        "Times New Roman"
+      ]
     },
     {
       "family": "Liberation Mono",
@@ -157,8 +216,12 @@
       "license": "OFL-1.1",
       "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Red Hat Liberation Fonts (metric-compatible with Courier New)",
-      "roles": ["mono"],
-      "metricCompatibleWith": ["Courier New"]
+      "roles": [
+        "mono"
+      ],
+      "metricCompatibleWith": [
+        "Courier New"
+      ]
     },
     {
       "family": "Roboto",
@@ -168,7 +231,10 @@
       "license": "Apache-2.0",
       "licenseFile": "licenses/Apache-2.0.txt",
       "provenance": "Google Roboto Fonts (https://github.com/googlefonts/roboto)",
-      "roles": ["ui-fallback", "body"],
+      "roles": [
+        "ui-fallback",
+        "body"
+      ],
       "metricCompatibleWith": []
     },
     {
@@ -179,7 +245,10 @@
       "license": "Apache-2.0",
       "licenseFile": "licenses/Apache-2.0.txt",
       "provenance": "Google Roboto Fonts (https://github.com/googlefonts/roboto)",
-      "roles": ["ui-bold-fallback", "heading"],
+      "roles": [
+        "ui-bold-fallback",
+        "heading"
+      ],
       "metricCompatibleWith": []
     },
     {
@@ -189,9 +258,14 @@
       "file": "P052-Roman.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — P052 (metric-compatible with Palatino)",
-      "roles": ["serif"],
-      "metricCompatibleWith": ["Palatino", "Palatino Linotype"]
+      "provenance": "URW Base 35 Fonts \u2014 P052 (metric-compatible with Palatino)",
+      "roles": [
+        "serif"
+      ],
+      "metricCompatibleWith": [
+        "Palatino",
+        "Palatino Linotype"
+      ]
     },
     {
       "family": "P052",
@@ -200,9 +274,14 @@
       "file": "P052-Bold.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — P052 (metric-compatible with Palatino)",
-      "roles": ["serif-bold"],
-      "metricCompatibleWith": ["Palatino", "Palatino Linotype"]
+      "provenance": "URW Base 35 Fonts \u2014 P052 (metric-compatible with Palatino)",
+      "roles": [
+        "serif-bold"
+      ],
+      "metricCompatibleWith": [
+        "Palatino",
+        "Palatino Linotype"
+      ]
     },
     {
       "family": "C059",
@@ -211,9 +290,13 @@
       "file": "C059-Roman.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — C059 (metric-compatible with Century Schoolbook)",
-      "roles": ["serif"],
-      "metricCompatibleWith": ["Century Schoolbook"]
+      "provenance": "URW Base 35 Fonts \u2014 C059 (metric-compatible with Century Schoolbook)",
+      "roles": [
+        "serif"
+      ],
+      "metricCompatibleWith": [
+        "Century Schoolbook"
+      ]
     },
     {
       "family": "C059",
@@ -222,9 +305,13 @@
       "file": "C059-Bold.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — C059 (metric-compatible with Century Schoolbook)",
-      "roles": ["serif-bold"],
-      "metricCompatibleWith": ["Century Schoolbook"]
+      "provenance": "URW Base 35 Fonts \u2014 C059 (metric-compatible with Century Schoolbook)",
+      "roles": [
+        "serif-bold"
+      ],
+      "metricCompatibleWith": [
+        "Century Schoolbook"
+      ]
     },
     {
       "family": "URW Bookman",
@@ -233,9 +320,13 @@
       "file": "URWBookman-Light.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — URW Bookman",
-      "roles": ["serif"],
-      "metricCompatibleWith": ["ITC Bookman"]
+      "provenance": "URW Base 35 Fonts \u2014 URW Bookman",
+      "roles": [
+        "serif"
+      ],
+      "metricCompatibleWith": [
+        "ITC Bookman"
+      ]
     },
     {
       "family": "URW Bookman",
@@ -244,9 +335,13 @@
       "file": "URWBookman-Demi.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — URW Bookman",
-      "roles": ["serif-bold"],
-      "metricCompatibleWith": ["ITC Bookman"]
+      "provenance": "URW Base 35 Fonts \u2014 URW Bookman",
+      "roles": [
+        "serif-bold"
+      ],
+      "metricCompatibleWith": [
+        "ITC Bookman"
+      ]
     },
     {
       "family": "URW Gothic",
@@ -255,9 +350,13 @@
       "file": "URWGothic-Book.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — URW Gothic",
-      "roles": ["display"],
-      "metricCompatibleWith": ["ITC Avant Garde Gothic"]
+      "provenance": "URW Base 35 Fonts \u2014 URW Gothic",
+      "roles": [
+        "display"
+      ],
+      "metricCompatibleWith": [
+        "ITC Avant Garde Gothic"
+      ]
     },
     {
       "family": "URW Gothic",
@@ -266,9 +365,13 @@
       "file": "URWGothic-Demi.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — URW Gothic",
-      "roles": ["display-bold"],
-      "metricCompatibleWith": ["ITC Avant Garde Gothic"]
+      "provenance": "URW Base 35 Fonts \u2014 URW Gothic",
+      "roles": [
+        "display-bold"
+      ],
+      "metricCompatibleWith": [
+        "ITC Avant Garde Gothic"
+      ]
     },
     {
       "family": "Z003",
@@ -277,31 +380,567 @@
       "file": "Z003-MediumItalic.otf",
       "license": "AGPL-3.0-or-later WITH Font-exception-2.0",
       "licenseFile": "licenses/AGPL-3.0-Font-Exception.txt",
-      "provenance": "URW Base 35 Fonts — Z003",
-      "roles": ["script"],
-      "metricCompatibleWith": ["ITC Zapf Chancery"]
+      "provenance": "URW Base 35 Fonts \u2014 Z003",
+      "roles": [
+        "script"
+      ],
+      "metricCompatibleWith": [
+        "ITC Zapf Chancery"
+      ]
+    },
+    {
+      "family": "Open Sans",
+      "style": "normal",
+      "weight": 400,
+      "file": "OpenSans-Regular.ttf",
+      "license": "Apache-2.0",
+      "licenseFile": "licenses/Apache-2.0.txt",
+      "provenance": "Open Sans by Steve Matteson (Google Fonts)",
+      "roles": [
+        "body",
+        "cell"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Open Sans",
+      "style": "normal",
+      "weight": 700,
+      "file": "OpenSans-Bold.ttf",
+      "license": "Apache-2.0",
+      "licenseFile": "licenses/Apache-2.0.txt",
+      "provenance": "Open Sans by Steve Matteson (Google Fonts)",
+      "roles": [
+        "body",
+        "cell-bold"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Open Sans",
+      "style": "italic",
+      "weight": 400,
+      "file": "OpenSans-Italic.ttf",
+      "license": "Apache-2.0",
+      "licenseFile": "licenses/Apache-2.0.txt",
+      "provenance": "Open Sans by Steve Matteson (Google Fonts)",
+      "roles": [
+        "body",
+        "cell-italic"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Lato",
+      "style": "normal",
+      "weight": 400,
+      "file": "Lato-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Lato by Lukasz Dziedzic (Google Fonts)",
+      "roles": [
+        "body",
+        "cell"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Lato",
+      "style": "normal",
+      "weight": 700,
+      "file": "Lato-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Lato by Lukasz Dziedzic (Google Fonts)",
+      "roles": [
+        "body",
+        "cell-bold"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Lato",
+      "style": "italic",
+      "weight": 400,
+      "file": "Lato-Italic.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Lato by Lukasz Dziedzic (Google Fonts)",
+      "roles": [
+        "body",
+        "cell-italic"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Montserrat",
+      "style": "normal",
+      "weight": 400,
+      "file": "Montserrat-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Montserrat by Julieta Ulanovsky (Google Fonts)",
+      "roles": [
+        "heading",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Montserrat",
+      "style": "normal",
+      "weight": 700,
+      "file": "Montserrat-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Montserrat by Julieta Ulanovsky (Google Fonts)",
+      "roles": [
+        "heading",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Montserrat",
+      "style": "italic",
+      "weight": 400,
+      "file": "Montserrat-Italic.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Montserrat by Julieta Ulanovsky (Google Fonts)",
+      "roles": [
+        "heading",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Merriweather",
+      "style": "normal",
+      "weight": 400,
+      "file": "Merriweather-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Merriweather by Sorkin Type (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Merriweather",
+      "style": "normal",
+      "weight": 700,
+      "file": "Merriweather-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Merriweather by Sorkin Type (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Merriweather",
+      "style": "italic",
+      "weight": 400,
+      "file": "Merriweather-Italic.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Merriweather by Sorkin Type (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Playfair Display",
+      "style": "normal",
+      "weight": 400,
+      "file": "PlayfairDisplay-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Playfair Display by Claus Eggers Sorensen (Google Fonts)",
+      "roles": [
+        "serif",
+        "heading"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Playfair Display",
+      "style": "normal",
+      "weight": 700,
+      "file": "PlayfairDisplay-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Playfair Display by Claus Eggers Sorensen (Google Fonts)",
+      "roles": [
+        "serif",
+        "heading"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Playfair Display",
+      "style": "italic",
+      "weight": 400,
+      "file": "PlayfairDisplay-Italic.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Playfair Display by Claus Eggers Sorensen (Google Fonts)",
+      "roles": [
+        "serif",
+        "heading"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "EB Garamond",
+      "style": "normal",
+      "weight": 400,
+      "file": "EBGaramond-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "EB Garamond by Georg Duffner & Octavio Pardo (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "EB Garamond",
+      "style": "normal",
+      "weight": 700,
+      "file": "EBGaramond-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "EB Garamond by Georg Duffner & Octavio Pardo (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "EB Garamond",
+      "style": "italic",
+      "weight": 400,
+      "file": "EBGaramond-Italic.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "EB Garamond by Georg Duffner & Octavio Pardo (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Comic Neue",
+      "style": "normal",
+      "weight": 400,
+      "file": "ComicNeue-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Comic Neue by Craig Rozynski (Google Fonts)",
+      "roles": [
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Comic Neue",
+      "style": "normal",
+      "weight": 700,
+      "file": "ComicNeue-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Comic Neue by Craig Rozynski (Google Fonts)",
+      "roles": [
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Oswald",
+      "style": "normal",
+      "weight": 400,
+      "file": "Oswald-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Oswald by Vernon Adams (Google Fonts)",
+      "roles": [
+        "heading"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Oswald",
+      "style": "normal",
+      "weight": 700,
+      "file": "Oswald-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Oswald by Vernon Adams (Google Fonts)",
+      "roles": [
+        "heading"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Lora",
+      "style": "normal",
+      "weight": 400,
+      "file": "Lora-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Lora by Cyreal (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Lora",
+      "style": "normal",
+      "weight": 700,
+      "file": "Lora-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Lora by Cyreal (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Lora",
+      "style": "italic",
+      "weight": 400,
+      "file": "Lora-Italic.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Lora by Cyreal (Google Fonts)",
+      "roles": [
+        "serif",
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Nunito",
+      "style": "normal",
+      "weight": 400,
+      "file": "Nunito-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Nunito by Vernon Adams (Google Fonts)",
+      "roles": [
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Nunito",
+      "style": "normal",
+      "weight": 700,
+      "file": "Nunito-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Nunito by Vernon Adams (Google Fonts)",
+      "roles": [
+        "body"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Caveat",
+      "style": "normal",
+      "weight": 400,
+      "file": "Caveat-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Caveat by Pablo Impallari (Google Fonts)",
+      "roles": [
+        "handwriting"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Caveat",
+      "style": "normal",
+      "weight": 700,
+      "file": "Caveat-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Caveat by Pablo Impallari (Google Fonts)",
+      "roles": [
+        "handwriting"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Noto Sans",
+      "style": "normal",
+      "weight": 400,
+      "file": "NotoSans-Regular.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Noto Sans by Google",
+      "roles": [
+        "body",
+        "cell"
+      ],
+      "metricCompatibleWith": []
+    },
+    {
+      "family": "Noto Sans",
+      "style": "normal",
+      "weight": 700,
+      "file": "NotoSans-Bold.ttf",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
+      "provenance": "Noto Sans by Google",
+      "roles": [
+        "body",
+        "cell-bold"
+      ],
+      "metricCompatibleWith": []
     }
   ],
   "aliases": [
-    { "from": "Calibri", "to": "Carlito", "approximate": false, "note": "Metric-compatible open-source replacement." },
-    { "from": "Cambria", "to": "Caladea", "approximate": false, "note": "Metric-compatible open-source replacement." },
-    { "from": "Arial", "to": "Liberation Sans", "approximate": false, "note": "Metric-compatible open-source replacement." },
-    { "from": "Times New Roman", "to": "Liberation Serif", "approximate": false, "note": "Metric-compatible open-source replacement." },
-    { "from": "Courier New", "to": "Liberation Mono", "approximate": false, "note": "Metric-compatible open-source replacement." },
-    { "from": "Palatino", "to": "P052", "approximate": false, "note": "Metric-compatible URW Base 35 replacement." },
-    { "from": "Palatino Linotype", "to": "P052", "approximate": false, "note": "Metric-compatible URW Base 35 replacement." },
-    { "from": "Century Schoolbook", "to": "C059", "approximate": false, "note": "Metric-compatible URW Base 35 replacement." },
-    { "from": "Aptos", "to": "Carlito", "approximate": true, "note": "No open-source metric-compatible Aptos replacement exists; Carlito is an approximate humanist sans substitute." },
-    { "from": "Segoe UI", "to": "Inter", "approximate": true, "note": "Approximate UI sans substitute (not metric-compatible)." },
-    { "from": "Consolas", "to": "Liberation Mono", "approximate": true, "note": "Approximate monospace substitute (not metric-compatible)." },
-    { "from": "Georgia", "to": "Caladea", "approximate": true, "note": "Approximate serif substitute (not metric-compatible)." },
-    { "from": "Garamond", "to": "P052", "approximate": true, "note": "Approximate old-style serif substitute (not metric-compatible)." },
-    { "from": "Verdana", "to": "Liberation Sans", "approximate": true, "note": "Approximate sans substitute (not metric-compatible)." },
-    { "from": "Tahoma", "to": "Carlito", "approximate": true, "note": "Approximate humanist sans substitute (not metric-compatible)." },
-    { "from": "Trebuchet MS", "to": "Inter", "approximate": true, "note": "Approximate humanist sans substitute (not metric-compatible)." },
-    { "from": "Helvetica", "to": "Liberation Sans", "approximate": true, "note": "Approximate grotesque sans substitute." },
-    { "from": "Helvetica Neue", "to": "Liberation Sans", "approximate": true, "note": "Approximate grotesque sans substitute." },
-    { "from": "Bookman Old Style", "to": "URW Bookman", "approximate": true, "note": "Approximate Bookman serif substitute." },
-    { "from": "Century Gothic", "to": "URW Gothic", "approximate": true, "note": "Approximate geometric sans substitute." }
+    {
+      "from": "Calibri",
+      "to": "Carlito",
+      "approximate": false,
+      "note": "Metric-compatible open-source replacement."
+    },
+    {
+      "from": "Cambria",
+      "to": "Caladea",
+      "approximate": false,
+      "note": "Metric-compatible open-source replacement."
+    },
+    {
+      "from": "Arial",
+      "to": "Liberation Sans",
+      "approximate": false,
+      "note": "Metric-compatible open-source replacement."
+    },
+    {
+      "from": "Times New Roman",
+      "to": "Liberation Serif",
+      "approximate": false,
+      "note": "Metric-compatible open-source replacement."
+    },
+    {
+      "from": "Courier New",
+      "to": "Liberation Mono",
+      "approximate": false,
+      "note": "Metric-compatible open-source replacement."
+    },
+    {
+      "from": "Palatino",
+      "to": "P052",
+      "approximate": false,
+      "note": "Metric-compatible URW Base 35 replacement."
+    },
+    {
+      "from": "Palatino Linotype",
+      "to": "P052",
+      "approximate": false,
+      "note": "Metric-compatible URW Base 35 replacement."
+    },
+    {
+      "from": "Century Schoolbook",
+      "to": "C059",
+      "approximate": false,
+      "note": "Metric-compatible URW Base 35 replacement."
+    },
+    {
+      "from": "Aptos",
+      "to": "Carlito",
+      "approximate": true,
+      "note": "No open-source metric-compatible Aptos replacement exists; Carlito is an approximate humanist sans substitute."
+    },
+    {
+      "from": "Segoe UI",
+      "to": "Inter",
+      "approximate": true,
+      "note": "Approximate UI sans substitute (not metric-compatible)."
+    },
+    {
+      "from": "Consolas",
+      "to": "Liberation Mono",
+      "approximate": true,
+      "note": "Approximate monospace substitute (not metric-compatible)."
+    },
+    {
+      "from": "Georgia",
+      "to": "Caladea",
+      "approximate": true,
+      "note": "Approximate serif substitute (not metric-compatible)."
+    },
+    {
+      "from": "Garamond",
+      "to": "P052",
+      "approximate": true,
+      "note": "Approximate old-style serif substitute (not metric-compatible)."
+    },
+    {
+      "from": "Verdana",
+      "to": "Liberation Sans",
+      "approximate": true,
+      "note": "Approximate sans substitute (not metric-compatible)."
+    },
+    {
+      "from": "Tahoma",
+      "to": "Carlito",
+      "approximate": true,
+      "note": "Approximate humanist sans substitute (not metric-compatible)."
+    },
+    {
+      "from": "Trebuchet MS",
+      "to": "Inter",
+      "approximate": true,
+      "note": "Approximate humanist sans substitute (not metric-compatible)."
+    },
+    {
+      "from": "Helvetica",
+      "to": "Liberation Sans",
+      "approximate": true,
+      "note": "Approximate grotesque sans substitute."
+    },
+    {
+      "from": "Helvetica Neue",
+      "to": "Liberation Sans",
+      "approximate": true,
+      "note": "Approximate grotesque sans substitute."
+    },
+    {
+      "from": "Bookman Old Style",
+      "to": "URW Bookman",
+      "approximate": true,
+      "note": "Approximate Bookman serif substitute."
+    },
+    {
+      "from": "Century Gothic",
+      "to": "URW Gothic",
+      "approximate": true,
+      "note": "Approximate geometric sans substitute."
+    },
+    {
+      "from": "Comic Sans MS",
+      "to": "Comic Neue",
+      "approximate": true,
+      "note": "Open-source Comic Sans equivalent."
+    }
   ]
 }

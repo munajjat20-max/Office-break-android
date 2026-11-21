@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -34,7 +34,7 @@ use crate::android_saf_bridge::{
 use crate::unified_home::{AppThemeChoice, HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
 
 const MAX_TABS: usize = 6;
-const RIBBON_SAFE_Y: f32 = 165.0;
+const RIBBON_SAFE_Y: f32 = 210.0;
 
 #[derive(Clone)]
 struct StagedExport {
@@ -42,6 +42,56 @@ struct StagedExport {
     display_name: String,
     save_to_library: Option<(SuiteKind, String)>,
     created_at: Instant,
+}
+
+static LOADED_DOC_FONTS: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
+
+fn sync_unified_document_fonts(data_dir: &Path) {
+    let loaded = LOADED_DOC_FONTS.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    let dirs = [
+        data_dir.join(".local/share/fonts"),
+        data_dir.join("user_fonts"),
+    ];
+    let wc_db = wordcraft_fonts::FontDb::global();
+    let dc_db = deckcraft_fonts::FontDb::global();
+
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.eq_ignore_ascii_case("ttf") || s.eq_ignore_ascii_case("otf"))
+                        .unwrap_or(false)
+            })
+            .collect();
+        paths.sort();
+
+        for path in paths {
+            let already = loaded
+                .lock()
+                .ok()
+                .map(|s| s.contains(&path))
+                .unwrap_or(false);
+            if already {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&path) {
+                if bytes.len() <= 32 * 1024 * 1024 {
+                    let _ = wc_db.add_font(bytes.clone());
+                    let _ = dc_db.add_font(bytes);
+                    if let Ok(mut s) = loaded.lock() {
+                        s.insert(path);
+                    }
+                }
+            }
+        }
+    }
+
+    gridcraft_ui_egui::fonts::start_scan();
 }
 
 static PENDING_EXPORTS: OnceLock<Mutex<Vec<StagedExport>>> = OnceLock::new();
@@ -483,10 +533,13 @@ impl OfficeBreakPcSuite {
     fn new(cc: &eframe::CreationContext<'_>, android_app: AndroidApp) -> Self {
         android_saf_bridge::init_android_bridge(&android_app);
 
+        let data_dir = android_saf_bridge::internal_data_dir();
+        sync_unified_document_fonts(&data_dir);
+
         let unified_fonts = build_unified_font_definitions();
         cc.egui_ctx.set_fonts(unified_fonts.clone());
 
-        let home = UnifiedHomeState::load(android_saf_bridge::internal_data_dir());
+        let home = UnifiedHomeState::load(data_dir);
         let show_home = home.options.start_on_home;
 
         let mut suite = Self {
@@ -811,6 +864,8 @@ impl OfficeBreakPcSuite {
                     self.apply_themes_to_all_tabs(ctx);
                 }
                 NativeBridgeEvent::UserFontsChanged => {
+                    let data_dir = android_saf_bridge::internal_data_dir();
+                    sync_unified_document_fonts(&data_dir);
                     self.unified_fonts = build_unified_font_definitions();
                     ctx.set_fonts(self.unified_fonts.clone());
                     ctx.request_repaint();
@@ -1033,7 +1088,7 @@ impl OfficeBreakPcSuite {
         let mut dismiss = false;
         let active_kind = self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| t.kind);
 
-        Area::new(Id::unique("ob_context_mini_bar"))
+        let area_resp = Area::new(Id::unique("ob_context_mini_bar"))
             .fixed_pos(anchor)
             .order(Order::Foreground)
             .show(ctx, |ui| {
@@ -1082,7 +1137,14 @@ impl OfficeBreakPcSuite {
                     });
             });
 
-        if dismiss {
+        let tapped_outside = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .map(|p| !area_resp.response.rect.contains(p))
+                    .unwrap_or(false)
+        });
+        if dismiss || tapped_outside {
             self.context_menu_pos = None;
         }
     }
@@ -1286,7 +1348,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                                             self.home.active_doc_name = tab_title.clone();
                                                         }
                                                         if ph.add(
-                                                            egui::Button::new(RichText::new(" ✕ ").size(12.5).strong().color(Color32::from_rgb(203, 213, 225)))
+                                                            egui::Button::new(RichText::new(" × ").size(12.5).strong().color(Color32::from_rgb(203, 213, 225)))
                                                                 .fill(Color32::from_rgb(38, 52, 84))
                                                                 .corner_radius(CornerRadius::same(10)),
                                                         ).clicked() {

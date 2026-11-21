@@ -18,6 +18,7 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.provider.OpenableColumns
+import android.system.Os
 import android.util.Log
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
@@ -25,6 +26,7 @@ import android.window.OnBackInvokedDispatcher
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
@@ -62,11 +64,59 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeOnUserFontsChanged()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        prepareUnifiedFontDirectory()
         super.onCreate(savedInstanceState)
         setupWindowInsetsListener()
         setupBackNavigation()
         reportSystemTheme(resources.configuration)
         handleIncomingIntent(intent)
+    }
+
+    private fun prepareUnifiedFontDirectory() {
+        try {
+            val localShare = File(filesDir, ".local/share")
+            val fontsDir = File(localShare, "fonts")
+            if (!fontsDir.exists()) fontsDir.mkdirs()
+
+            try {
+                Os.setenv("HOME", filesDir.absolutePath, true)
+                Os.setenv("XDG_DATA_HOME", localShare.absolutePath, true)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to set HOME/XDG_DATA_HOME env", e)
+            }
+
+            val marker = File(fontsDir, ".version")
+            val expected = BuildConfig.VERSION_CODE.toString()
+            if (!marker.exists() || marker.readText().trim() != expected) {
+                val assetList = assets.list("") ?: emptyArray()
+                for (name in assetList) {
+                    val lower = name.lowercase()
+                    if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) continue
+                    val outFile = File(fontsDir, name)
+                    assets.open(name).use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+                marker.writeText(expected)
+            }
+
+            val userFontsDir = File(filesDir, "user_fonts")
+            if (userFontsDir.isDirectory) {
+                userFontsDir.listFiles()?.forEach { f ->
+                    val lower = f.name.lowercase()
+                    if (f.isFile && (lower.endsWith(".ttf") || lower.endsWith(".otf"))) {
+                        val dest = File(fontsDir, f.name)
+                        if (!dest.exists() || dest.length() != f.length()) {
+                            f.copyTo(dest, overwrite = true)
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to prepare unified font directory", e)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -389,6 +439,9 @@ class OfficeBreakActivity : NativeActivity() {
                             val bytes = contentResolver.openInputStream(u)?.use { it.readBytes() } ?: continue
                             if (bytes.size > 32 * 1024 * 1024 || !isValidFontMagic(bytes)) continue
                             java.io.File(fontsDir, safeName).writeBytes(bytes)
+                            val unifiedDir = File(filesDir, ".local/share/fonts")
+                            if (!unifiedDir.exists()) unifiedDir.mkdirs()
+                            File(unifiedDir, safeName).writeBytes(bytes)
                             imported++
                         } catch (e: Exception) {
                             Log.w(TAG, "Skipping invalid font URI $u", e)
