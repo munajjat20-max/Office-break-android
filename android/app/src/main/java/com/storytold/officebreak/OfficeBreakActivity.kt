@@ -530,6 +530,14 @@ class OfficeBreakActivity : NativeActivity() {
                 } else {
                     OfficeBreakFileRouter.routeAppHint(displayName, mimeFallback)
                 }
+                val isPdf = displayName.lowercase().endsWith(".pdf") ||
+                    (bytes.size >= 5 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte() &&
+                        bytes[2] == 'D'.code.toByte() && bytes[3] == 'F'.code.toByte() && bytes[4] == '-'.code.toByte())
+                if (isPdf) {
+                    showToast("This file is inaccessible by Office Break.")
+                    nativeOnFileCancelled(resolvedApp, reqId)
+                    return@execute
+                }
                 nativeOnFileOpened(resolvedApp, reqId, displayName, bytes)
             } catch (e: Exception) {
                 Log.e(TAG, "Error reading URI $uri", e)

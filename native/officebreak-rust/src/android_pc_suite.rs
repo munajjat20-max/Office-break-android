@@ -735,8 +735,13 @@ impl OfficeBreakPcSuite {
         bytes: Vec<u8>,
         ctx: &egui::Context,
     ) {
-        // If user imported an image while an editor tab is open, insert it into the active tab!
         let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".pdf") || bytes.starts_with(b"%PDF-") {
+            self.home.status_banner = Some("This file is inaccessible by Office Break.".into());
+            self.show_home = true;
+            return;
+        }
+        // If user imported an image while an editor tab is open, insert it into the active tab!
         let is_img = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].iter().any(|e| lower.ends_with(e));
         if is_img && !bytes.is_empty() {
             if let Some(tab) = self.active_tab_mut() {

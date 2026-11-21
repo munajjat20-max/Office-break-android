@@ -642,23 +642,33 @@ impl UnifiedHomeState {
                     .inner_margin(Margin::same(14)),
             )
             .show(ui, |side| {
-                ScrollArea::vertical().id_salt("home_sidebar_scroll").show(side, |s| {
-                    s.horizontal(|hdr| {
-                        hdr.label(RichText::new("Office Break").size(18.0).strong().color(text_main));
-                        egui::Frame::new()
-                            .fill(Color32::from_rgb(30, 41, 59))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::symmetric(7, 2))
-                            .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.4.5").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
-                            });
-                        hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                            if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
-                                self.show_settings_modal = true;
-                            }
+                side.horizontal(|hdr| {
+                    if hdr
+                        .add(
+                            egui::Button::new(RichText::new("⚙").size(16.0).color(text_dim))
+                                .frame(false)
+                                .min_size(vec2(26.0, 26.0)),
+                        )
+                        .on_hover_text("Settings")
+                        .clicked()
+                    {
+                        self.show_settings_modal = true;
+                    }
+                    hdr.label(RichText::new("Office Break").size(17.0).strong().color(text_main));
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(30, 41, 59))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::symmetric(7, 2))
+                        .show(hdr, |pill| {
+                            pill.label(RichText::new("v3.4.6").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                         });
-                    });
-                    s.add_space(12.0);
+                });
+                side.add_space(10.0);
+
+                ScrollArea::vertical()
+                    .id_salt("home_sidebar_scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(side, |s| {
 
                     let create_btn = egui::Button::new(
                         RichText::new("+  Create").size(14.0).strong().color(Color32::WHITE),
@@ -1251,7 +1261,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.5 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.6 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1259,8 +1269,9 @@ impl UnifiedHomeState {
                         s.add_space(12.0);
                         s.horizontal(|fh| {
                             fh.vertical(|fv| {
+                                fv.set_max_width(305.0);
                                 fv.label(RichText::new("Typography & Fonts").strong().color(text_main));
-                                fv.label(RichText::new("55 authentic open-source fonts (24 families) unified across all 3 apps + custom user fonts.").size(11.5).color(text_dim));
+                                fv.label(RichText::new("55 bundled open-source fonts (24 families) + custom user fonts.").size(11.5).color(text_dim));
                             });
                             fh.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                 if rt.add(egui::Button::new(RichText::new("+ Add Font (.ttf/.otf)").size(12.0).color(Color32::WHITE)).fill(accent_blue).corner_radius(CornerRadius::same(8))).clicked() {
@@ -1951,7 +1962,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.4.5 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.4.6 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));
