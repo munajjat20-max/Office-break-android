@@ -31,6 +31,7 @@ use wordcraft_ui_egui::{
 use crate::android_saf_bridge::{
     self, NativeBridgeEvent, APP_DOC_BREAK, APP_ECLIPSE_BREAK, APP_SLIDE_BREAK,
 };
+use crate::molten_gpu;
 use crate::molten_silica::{self, SilicaPalette};
 use crate::unified_home::{AppThemeChoice, HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
 
@@ -563,6 +564,7 @@ struct OfficeBreakPcSuite {
 impl OfficeBreakPcSuite {
     fn new(cc: &eframe::CreationContext<'_>, android_app: AndroidApp) -> Self {
         android_saf_bridge::init_android_bridge(&android_app);
+        molten_gpu::init_molten_gpu(cc);
 
         let data_dir = android_saf_bridge::internal_data_dir();
         sync_unified_document_fonts(&data_dir);
@@ -1394,9 +1396,12 @@ impl eframe::App for OfficeBreakPcSuite {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let top_pad = android_saf_bridge::inset_top_dp().max(24) as i8;
+        let top_pad = android_saf_bridge::inset_top_dp().clamp(18, 28) as i8;
         let tier = self.home.effective_silica_tier();
         let pal = SilicaPalette::from_tier(tier);
+        if self.show_home {
+            molten_silica::paint_ambient_backdrop(ui.ctx(), tier, self.home.options.reduce_motion);
+        }
         let top_bg = pal.bg_topbar;
 
         egui::Panel::top("office_break_suite_switcher")
@@ -1408,7 +1413,7 @@ impl eframe::App for OfficeBreakPcSuite {
                         left: 10,
                         right: 10,
                         top: top_pad,
-                        bottom: 6,
+                        bottom: 4,
                     }),
             )
             .show(ui, |bar| {

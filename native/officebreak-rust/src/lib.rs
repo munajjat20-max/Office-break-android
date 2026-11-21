@@ -6,3 +6,5 @@ mod android_saf_bridge;
 mod unified_home;
 #[cfg(target_os = "android")]
 mod molten_silica;
+#[cfg(target_os = "android")]
+mod molten_gpu;

@@ -245,7 +245,11 @@ impl SilicaPalette {
             Shadow::NONE
         };
         Frame::NONE
-            .fill(mat.fill_color(motion.opacity.max(0.25)))
+            .fill(if matches!(self.tier, SilicaTier::Frost | SilicaTier::Lens) {
+                Color32::from_rgba_unmultiplied(12, 20, 38, (48.0 * motion.opacity).round() as u8)
+            } else {
+                mat.fill_color(motion.opacity.max(0.25))
+            })
             .stroke(Stroke::new(1.0, mat.border_color(motion.edge_light)))
             .corner_radius(CornerRadius::same(mat.corner_radius))
             .inner_margin(Margin::same(18))
@@ -349,11 +353,15 @@ fn paint_radial_orb(
     rgb: (u8, u8, u8),
     peak_alpha: u8,
 ) {
-    const STEPS: usize = 5;
-    for i in 0..STEPS {
+    // 24 smooth overlapping rings with quadratic falloff produce a seamless Gaussian-like glow
+    // with zero visible concentric banding rings.
+    const STEPS: usize = 24;
+    let total_alpha = (peak_alpha as f32) * 1.45;
+    for i in (0..STEPS).rev() {
         let t = (i + 1) as f32 / STEPS as f32;
         let radius = max_radius * t;
-        let alpha = ((peak_alpha as f32) * (1.0 - t * 0.72)).max(2.0) as u8;
+        let weight = (1.0 - t).powi(2) + 0.08;
+        let alpha = ((total_alpha / STEPS as f32) * weight * 2.2).clamp(1.0, 12.0).round() as u8;
         painter.circle_filled(
             center,
             radius,
@@ -373,6 +381,18 @@ pub fn paint_glass_surface_effects(
 ) {
     if tier.is_solid() || rect.width() < 24.0 || rect.height() < 16.0 {
         return;
+    }
+    if matches!(tier, SilicaTier::Frost | SilicaTier::Lens) {
+        let mut mat = SilicaMaterial::modal(tier);
+        mat.corner_radius = corner_radius.round().clamp(4.0, 32.0) as u8;
+        crate::molten_gpu::paint_molten_gpu_surface(
+            ui,
+            rect,
+            mat,
+            GlassMotion::default(),
+            tier,
+            reduce_motion,
+        );
     }
     let inset = corner_radius.clamp(6.0, 18.0);
     let painter = ui.painter();
