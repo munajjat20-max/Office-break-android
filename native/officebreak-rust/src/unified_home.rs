@@ -10,6 +10,7 @@ use egui::{
 use serde::{Deserialize, Serialize};
 
 use crate::android_saf_bridge;
+use crate::molten_silica::{self, SilicaPalette};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum SuiteKind {
@@ -437,13 +438,8 @@ impl UnifiedHomeState {
         let _ = fs::write(self.data_dir.join("recovery").join(format!("{fname}.meta")), name);
     }
 
-    fn dark_modal_frame() -> egui::Frame {
-        let bg = Color32::from_rgb(17, 24, 39);
-        egui::Frame::NONE
-            .fill(bg)
-            .stroke(Stroke::new(1.0, Color32::from_rgb(51, 65, 95)))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::same(18))
+    fn dark_modal_frame(&self) -> egui::Frame {
+        SilicaPalette::new(self.options.reduce_glass).modal_frame()
     }
 
     fn apply_dark_hub_visuals(ui: &mut Ui) {
@@ -623,13 +619,15 @@ impl UnifiedHomeState {
         let prev_visuals = ui.style().visuals.clone();
         Self::apply_dark_hub_visuals(ui);
 
-        let bg_main = Color32::from_rgb(11, 16, 30);
-        let bg_sidebar = Color32::from_rgb(15, 22, 39);
-        let bg_card = Color32::from_rgb(21, 30, 52);
-        let border_col = Color32::from_rgb(38, 52, 84);
-        let text_main = Color32::from_rgb(241, 245, 249);
-        let text_dim = Color32::from_rgb(148, 163, 184);
-        let accent_blue = Color32::from_rgb(59, 130, 246);
+        let bg_main = if self.options.reduce_glass { Color32::from_rgb(10, 15, 28) } else { Color32::TRANSPARENT };
+        molten_silica::paint_ambient_backdrop(ui.ctx(), self.options.reduce_glass);
+        let pal = SilicaPalette::new(self.options.reduce_glass);
+        let bg_sidebar = pal.bg_sidebar;
+        let bg_card = pal.bg_card;
+        let border_col = pal.border_subtle;
+        let text_main = pal.text_main;
+        let text_dim = pal.text_dim;
+        let accent_blue = pal.accent_blue;
 
         // Left Sidebar
         egui::Panel::left("ob_home_sidebar")
@@ -660,7 +658,7 @@ impl UnifiedHomeState {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(7, 2))
                         .show(hdr, |pill| {
-                            pill.label(RichText::new("v3.4.6").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                            pill.label(RichText::new("v3.5.0").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                         });
                 });
                 side.add_space(10.0);
@@ -676,7 +674,9 @@ impl UnifiedHomeState {
                     .fill(accent_blue)
                     .min_size(vec2(s.available_width(), 38.0))
                     .corner_radius(CornerRadius::same(10));
-                    if s.add(create_btn).clicked() {
+                    let create_resp = s.add(create_btn);
+                    molten_silica::paint_specular_top_rim(s, create_resp.rect, 10.0, self.options.reduce_glass);
+                    if create_resp.clicked() {
                         self.show_create_modal = true;
                     }
                     s.add_space(14.0);
@@ -798,6 +798,9 @@ impl UnifiedHomeState {
             });
 
 
+        let any_modal_open = !self.options.accepted_terms_v1 || self.has_open_modal();
+        molten_silica::paint_modal_scrim(ui.ctx(), any_modal_open, self.options.reduce_glass);
+
         // First-run Terms & Conditions and Open-Source Licenses Agreement (shown once)
         if !self.options.accepted_terms_v1 || self.show_terms_review {
             let is_first_run = !self.options.accepted_terms_v1;
@@ -805,7 +808,7 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(Self::dark_modal_frame())
+                .frame(self.dark_modal_frame())
                 .fixed_size(vec2(560.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
@@ -932,7 +935,7 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(Self::dark_modal_frame())
+                .frame(self.dark_modal_frame())
                 .min_width(420.0)
                 .max_width(420.0)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
@@ -1054,7 +1057,7 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(Self::dark_modal_frame())
+                .frame(self.dark_modal_frame())
                 .fixed_size(vec2(540.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
@@ -1193,7 +1196,7 @@ impl UnifiedHomeState {
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .frame(Self::dark_modal_frame())
+                .frame(self.dark_modal_frame())
                 .fixed_size(vec2(560.0, 500.0))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
@@ -1228,7 +1231,7 @@ impl UnifiedHomeState {
                         s.horizontal(|h| {
                             h.vertical(|v| {
                                 v.label(RichText::new("Reduce Glass Effects (T0 Solid)").strong().color(text_main));
-                                v.label(RichText::new("Uses opaque solid surfaces for lower GPU load.").size(11.5).color(text_dim));
+                                v.label(RichText::new("Molten Silica Glass is active by default. Enable for flat solid surfaces & lower GPU load.").size(11.5).color(text_dim));
                             });
                             h.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                 if rt.checkbox(&mut self.options.reduce_glass, "").changed() {
@@ -1261,7 +1264,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.6 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.5.0 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1334,7 +1337,7 @@ impl UnifiedHomeState {
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
-                    .frame(Self::dark_modal_frame())
+                    .frame(self.dark_modal_frame())
                     .fixed_size(vec2(380.0, 320.0))
                     .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                     .show(ui.ctx(), |w| {
@@ -1409,7 +1412,7 @@ impl UnifiedHomeState {
         // Delete Confirmation Modal
         if let Some(doc) = self.delete_target.clone() {
             egui::Window::new("Delete Document?")
-                .frame(Self::dark_modal_frame())
+                .frame(self.dark_modal_frame())
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
@@ -1441,7 +1444,7 @@ impl UnifiedHomeState {
             let mut keep_open = true;
             let mut commit = false;
             egui::Window::new("Rename Document")
-                .frame(Self::dark_modal_frame())
+                .frame(self.dark_modal_frame())
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
@@ -1962,7 +1965,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.4.6 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.5.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

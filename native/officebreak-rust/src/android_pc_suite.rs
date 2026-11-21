@@ -31,6 +31,7 @@ use wordcraft_ui_egui::{
 use crate::android_saf_bridge::{
     self, NativeBridgeEvent, APP_DOC_BREAK, APP_ECLIPSE_BREAK, APP_SLIDE_BREAK,
 };
+use crate::molten_silica::SilicaPalette;
 use crate::unified_home::{AppThemeChoice, HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
 
 const MAX_TABS: usize = 6;
@@ -1268,11 +1269,8 @@ impl OfficeBreakPcSuite {
             .fixed_pos(anchor)
             .order(Order::Foreground)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(15, 23, 42))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(59, 130, 246)))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(Margin::symmetric(8, 6))
+                SilicaPalette::new(self.home.options.reduce_glass)
+                    .floating_bar_frame()
                     .show(ui, |bar| {
                         bar.horizontal(|h| {
                             let c = Color32::WHITE;
@@ -1397,12 +1395,14 @@ impl eframe::App for OfficeBreakPcSuite {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let top_pad = android_saf_bridge::inset_top_dp().max(24) as i8;
-        let top_bg = Color32::from_rgb(10, 15, 28);
+        let pal = SilicaPalette::new(self.home.options.reduce_glass);
+        let top_bg = pal.bg_topbar;
 
         egui::Panel::top("office_break_suite_switcher")
             .frame(
                 egui::Frame::NONE
                     .fill(top_bg)
+                    .stroke(Stroke::new(1.0, pal.border_subtle))
                     .inner_margin(Margin {
                         left: 10,
                         right: 10,
@@ -1516,11 +1516,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                             let tab_title = self.tabs[i].title.clone();
                                             let is_active = !self.show_home && self.active_tab_idx == Some(i);
                                             let (badge, badge_col) = tab_kind.badge();
-                                            let fill = if is_active {
-                                                Color32::from_rgb(23, 37, 84)
-                                            } else {
-                                                Color32::from_rgb(20, 28, 48)
-                                            };
+                                            let fill = pal.tab_pill_fill(is_active, badge_col);
                                             let stroke = if is_active {
                                                 Stroke::new(1.2, badge_col)
                                             } else {

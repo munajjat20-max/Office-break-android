@@ -4,3 +4,5 @@ mod android_pc_suite;
 mod android_saf_bridge;
 #[cfg(target_os = "android")]
 mod unified_home;
+#[cfg(target_os = "android")]
+mod molten_silica;
