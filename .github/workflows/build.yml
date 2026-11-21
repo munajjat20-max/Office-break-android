@@ -26,8 +26,7 @@ jobs:
           rm -rf native/upstream/gridcraft native/upstream/wordcraft native/upstream/deckcraft
           git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
           git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
-          sed -i 's/pub const BODY_FONT: &str = "Aptos";/pub const BODY_FONT: &str = "Carlito";/' native/upstream/wordcraft/crates/doc/src/styles.rs
-          sed -i 's/pub const HEADING_FONT: &str = "Aptos Display";/pub const HEADING_FONT: &str = "Inter";/' native/upstream/wordcraft/crates/doc/src/styles.rs
+          python3 -c 'from pathlib import Path; p = Path("native/upstream/wordcraft/crates/doc/src/styles.rs"); p.write_text(p.read_text().replace("= \"Aptos\";", "= \"Carlito\";").replace("= \"Aptos Display\";", "= \"Inter\";"))'
           git clone --depth 1 --branch v0.18.1 https://github.com/storytold/deckcraft.git native/upstream/deckcraft
 
       - name: Set up Rust Toolchain (Android Targets)
@@ -123,8 +122,7 @@ jobs:
           rm -rf native/upstream/gridcraft native/upstream/wordcraft native/upstream/deckcraft
           git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
           git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
-          sed -i 's/pub const BODY_FONT: &str = "Aptos";/pub const BODY_FONT: &str = "Carlito";/' native/upstream/wordcraft/crates/doc/src/styles.rs
-          sed -i 's/pub const HEADING_FONT: &str = "Aptos Display";/pub const HEADING_FONT: &str = "Inter";/' native/upstream/wordcraft/crates/doc/src/styles.rs
+          python3 -c 'from pathlib import Path; p = Path("native/upstream/wordcraft/crates/doc/src/styles.rs"); p.write_text(p.read_text().replace("= \"Aptos\";", "= \"Carlito\";").replace("= \"Aptos Display\";", "= \"Inter\";"))'
           git clone --depth 1 --branch v0.18.1 https://github.com/storytold/deckcraft.git native/upstream/deckcraft
 
       - name: Set up Rust Toolchain (ARM64 Fast Debug)
