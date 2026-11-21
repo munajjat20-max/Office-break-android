@@ -594,3 +594,220 @@ pub fn render_modal_blocker(
     ));
     painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(4, 7, 16, alpha));
 }
+
+/// Procedurally renders the native vector/shader-style "Office Break — with Molten Silica"
+/// launch face at full native display resolution (0 static bitmaps, 120Hz animated glow & shimmer).
+/// Returns `true` while visible, `false` once faded out or tapped to skip.
+pub fn render_launch_face(ctx: &egui::Context, elapsed: f32, reduce_motion: bool) -> bool {
+    let total_dur = if reduce_motion { 1.05 } else { 1.85 };
+    if elapsed >= total_dur {
+        return false;
+    }
+
+    let fade_in = (elapsed / 0.34).clamp(0.0, 1.0);
+    let fade_in_eased = fade_in * fade_in * (3.0 - 2.0 * fade_in);
+    let fade_out_start = total_dur - 0.40;
+    let fade_out = if elapsed > fade_out_start {
+        1.0 - ((elapsed - fade_out_start) / 0.40).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let fade_out_eased = fade_out * fade_out * (3.0 - 2.0 * fade_out);
+    let master_alpha = (fade_in_eased * fade_out_eased).clamp(0.0, 1.0);
+
+    let rect = ctx.content_rect();
+    let mut dismissed = false;
+
+    egui::Area::new(Id::unique("ob_launch_face_overlay"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(rect.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let resp = ui.allocate_rect(rect, egui::Sense::click());
+            if elapsed > 0.25 && resp.clicked() {
+                dismissed = true;
+            }
+            let painter = ui.painter();
+
+            // 1. Deep navy backdrop matching Android cold-start windowBackground (#0D1324)
+            let bg = Color32::from_rgba_unmultiplied(13, 19, 36, (255.0 * master_alpha).round() as u8);
+            painter.rect_filled(rect, 0.0, bg);
+
+            let min_dim = rect.width().min(rect.height()).max(260.0);
+            let breathe = if reduce_motion { 1.0 } else { 0.92 + 0.08 * (elapsed * 3.2).sin() };
+
+            // 2. Soft multi-ring radial ambient lighting (cobalt behind title + warm amber bottom-right)
+            let paint_soft_orb = |center: egui::Pos2, radius: f32, rgb: (u8, u8, u8), peak_a: f32| {
+                let steps = 18;
+                for i in (1..=steps).rev() {
+                    let t = i as f32 / steps as f32;
+                    let falloff = (1.0 - t).powf(2.2);
+                    let a = (peak_a * falloff * master_alpha).round().clamp(0.0, 255.0) as u8;
+                    if a > 0 {
+                        painter.circle_filled(
+                            center,
+                            radius * t,
+                            Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, a),
+                        );
+                    }
+                }
+            };
+            paint_soft_orb(
+                egui::pos2(rect.center().x - rect.width() * 0.06, rect.center().y - rect.height() * 0.05),
+                min_dim * 0.62,
+                (32, 92, 220),
+                32.0 * breathe,
+            );
+            paint_soft_orb(
+                egui::pos2(rect.center().x + rect.width() * 0.24, rect.center().y + rect.height() * 0.28),
+                min_dim * 0.52,
+                (217, 119, 6),
+                26.0 * breathe,
+            );
+
+            // 3. Hero Title: "Office Break" (Nunito-Bold rounded lettering + multi-pass neon cyan glow)
+            let rise = (1.0 - fade_in_eased) * 10.0;
+            let title_size = (rect.width() * 0.112).clamp(36.0, 88.0);
+            let title_font = egui::FontId::new(title_size, egui::FontFamily::Name("ob_launch_rounded".into()));
+            let title_center = egui::pos2(rect.center().x - title_size * 0.12, rect.center().y - rect.height() * 0.04 + rise);
+
+            let galley_measure = painter.layout_no_wrap("Office Break".into(), title_font.clone(), Color32::WHITE);
+            let title_pos = egui::pos2(
+                title_center.x - galley_measure.size().x * 0.5,
+                title_center.y - galley_measure.size().y * 0.5,
+            );
+            let title_rect = egui::Rect::from_min_size(title_pos, galley_measure.size());
+
+            // Outer royal-blue bloom
+            let r_outer = title_size * 0.075;
+            let outer_col = Color32::from_rgba_unmultiplied(37, 99, 235, (28.0 * master_alpha * breathe).round() as u8);
+            for k in 0..8 {
+                let ang = k as f32 * std::f32::consts::TAU / 8.0;
+                let off = vec2(ang.cos() * r_outer, ang.sin() * r_outer);
+                painter.text(title_pos + off, egui::Align2::LEFT_TOP, "Office Break", title_font.clone(), outer_col);
+            }
+            // Inner sky-cyan glow
+            let r_inner = title_size * 0.032;
+            let inner_col = Color32::from_rgba_unmultiplied(56, 189, 248, (54.0 * master_alpha * breathe).round() as u8);
+            for k in 0..8 {
+                let ang = k as f32 * std::f32::consts::TAU / 8.0;
+                let off = vec2(ang.cos() * r_inner, ang.sin() * r_inner);
+                painter.text(title_pos + off, egui::Align2::LEFT_TOP, "Office Break", title_font.clone(), inner_col);
+            }
+            // Crisp glowing cyan core
+            let core_col = Color32::from_rgba_unmultiplied(72, 198, 255, (255.0 * master_alpha).round() as u8);
+            painter.text(title_pos, egui::Align2::LEFT_TOP, "Office Break", title_font, core_col);
+
+            // 4. Custom Vector Android Mascot peeking over the top-right of 'k'
+            let ms_scale = title_size * 0.0155;
+            let pivot = egui::pos2(title_rect.right() + title_size * 0.05, title_rect.top() + title_size * 0.25);
+            let rot = 0.32_f32; // ~18 deg playful peek
+            let (sr, cr) = rot.sin_cos();
+            let xform = |lx: f32, ly: f32| -> egui::Pos2 {
+                let sx = lx * ms_scale;
+                let sy = ly * ms_scale;
+                egui::pos2(pivot.x + sx * cr - sy * sr, pivot.y + sx * sr + sy * cr)
+            };
+
+            // Soft cyan halo behind mascot
+            painter.circle_filled(
+                xform(0.0, 2.0),
+                24.0 * ms_scale,
+                Color32::from_rgba_unmultiplied(56, 189, 248, (34.0 * master_alpha * breathe).round() as u8),
+            );
+            // Antennae
+            let ant_stroke = Stroke::new((2.6 * ms_scale).max(1.5), core_col);
+            painter.line_segment([xform(-6.5, -10.5), xform(-10.5, -18.0)], ant_stroke);
+            painter.line_segment([xform(6.5, -10.5), xform(10.5, -18.0)], ant_stroke);
+            // Dome head (semi-circle polygon)
+            let mut dome: Vec<egui::Pos2> = Vec::with_capacity(18);
+            for i in 0..=16 {
+                let a = std::f32::consts::PI + (i as f32 / 16.0) * std::f32::consts::PI;
+                dome.push(xform(a.cos() * 13.5, -1.0 + a.sin() * 12.0));
+            }
+            painter.add(egui::Shape::convex_polygon(dome, core_col, Stroke::NONE));
+            // Eyes (deep navy cutouts)
+            let eye_col = Color32::from_rgba_unmultiplied(13, 19, 36, (255.0 * master_alpha).round() as u8);
+            painter.circle_filled(xform(-5.2, -6.5), (1.7 * ms_scale).max(1.1), eye_col);
+            painter.circle_filled(xform(5.2, -6.5), (1.7 * ms_scale).max(1.1), eye_col);
+            // Torso peeking over 'k'
+            let torso = vec![
+                xform(-12.0, 2.0),
+                xform(12.0, 2.0),
+                xform(12.0, 14.0),
+                xform(-12.0, 14.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(torso, core_col, Stroke::NONE));
+            // Little arms
+            let arm_stroke = Stroke::new((4.2 * ms_scale).max(2.0), core_col);
+            painter.line_segment([xform(-16.0, 3.5), xform(-16.0, 11.5)], arm_stroke);
+            painter.line_segment([xform(16.0, 3.5), xform(16.0, 11.5)], arm_stroke);
+
+            // 5. Subtitle: "with Molten Silica" (Glass bevel + cool blue -> warm amber molten gradient + sheen)
+            let sub_text = "with Molten Silica";
+            let sub_size = (title_size * 0.44).clamp(18.0, 38.0);
+            let sub_font = egui::FontId::new(sub_size, egui::FontFamily::Name("semibold".into()));
+            let full_sub = painter.layout_no_wrap(sub_text.into(), sub_font.clone(), Color32::WHITE);
+            let mut cursor_x = rect.center().x - full_sub.size().x * 0.5;
+            let sub_y = rect.top() + rect.height() * 0.77 - full_sub.size().y * 0.5 + rise * 0.6;
+            let total_chars = sub_text.chars().count().max(1) as f32;
+            let sheen_pos = if reduce_motion { -1.0 } else { (elapsed / 1.35) * 1.4 - 0.2 };
+
+            for (idx, ch) in sub_text.chars().enumerate() {
+                let s = ch.to_string();
+                let cg = painter.layout_no_wrap(s.clone(), sub_font.clone(), Color32::WHITE);
+                let u = idx as f32 / (total_chars - 1.0).max(1.0);
+                // Smooth cool blue ("with Molten ") -> warm molten amber ("Silica")
+                let warm_t = ((u - 0.58) / 0.42).clamp(0.0, 1.0);
+                let warm_s = warm_t * warm_t * (3.0 - 2.0 * warm_t);
+
+                let lerp_u8 = |a: f32, b: f32, t: f32| -> u8 { (a + (b - a) * t).round().clamp(0.0, 255.0) as u8 };
+                let glow_r = lerp_u8(56.0, 245.0, warm_s);
+                let glow_g = lerp_u8(152.0, 158.0, warm_s);
+                let glow_b = lerp_u8(255.0, 56.0, warm_s);
+
+                let sheen = if reduce_motion {
+                    0.0
+                } else {
+                    (1.0 - ((u - sheen_pos).abs() / 0.16)).clamp(0.0, 1.0)
+                };
+
+                let p = egui::pos2(cursor_x, sub_y);
+                if ch != ' ' {
+                    // Ambient glass halo
+                    let halo_col = Color32::from_rgba_unmultiplied(
+                        glow_r,
+                        glow_g,
+                        glow_b,
+                        ((42.0 + 36.0 * sheen) * master_alpha).round() as u8,
+                    );
+                    for (ox, oy) in [(-1.8, 0.0), (1.8, 0.0), (0.0, -1.8), (0.0, 1.8)] {
+                        painter.text(p + vec2(ox, oy), egui::Align2::LEFT_TOP, &s, sub_font.clone(), halo_col);
+                    }
+                    // Specular top-left glass rim highlight
+                    let rim_col = Color32::from_rgba_unmultiplied(
+                        lerp_u8(190.0, 255.0, warm_s.max(sheen)),
+                        lerp_u8(232.0, 236.0, warm_s.max(sheen)),
+                        lerp_u8(255.0, 200.0, warm_s * (1.0 - sheen)),
+                        ((205.0 + 50.0 * sheen) * master_alpha).round().clamp(0.0, 255.0) as u8,
+                    );
+                    painter.text(p + vec2(-0.8, -0.8), egui::Align2::LEFT_TOP, &s, sub_font.clone(), rim_col);
+
+                    // Translucent liquid-glass inner body
+                    let body_col = Color32::from_rgba_unmultiplied(
+                        lerp_u8(96.0, 235.0, warm_s),
+                        lerp_u8(165.0, 155.0, warm_s),
+                        lerp_u8(245.0, 82.0, warm_s),
+                        ((150.0 + 85.0 * sheen) * master_alpha).round().clamp(0.0, 255.0) as u8,
+                    );
+                    painter.text(p, egui::Align2::LEFT_TOP, &s, sub_font.clone(), body_col);
+                }
+                cursor_x += cg.size().x;
+            }
+        });
+
+    if !dismissed {
+        ctx.request_repaint();
+    }
+    !dismissed
+}

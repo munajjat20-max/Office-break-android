@@ -14,7 +14,7 @@ use deckcraft_ui_egui::{
     InboxFile as DeckInboxFile, Services as DeckServices, SlideApp,
 };
 use egui::{
-    Align, Area, Color32, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, Layout,
+    Align, Area, Color32, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, Key, Layout,
     Margin, Modifiers, MouseWheelSource, MouseWheelUnit, Order, Pos2, RichText, ScrollArea, Stroke,
     TouchPhase, pos2, vec2,
 };
@@ -41,6 +41,7 @@ const RIBBON_SAFE_Y: f32 = 210.0;
 #[derive(Clone)]
 enum ExportDelivery {
     SaveToLibrary(SuiteKind, String),
+    RecoveryOnly(SuiteKind),
     SaveToDevice,
     ShareSheet(String),
     PrintPdf,
@@ -175,6 +176,7 @@ fn build_unified_font_definitions() -> FontDefinitions {
     add(&mut fonts, "ob_liberation_serif", include_bytes!("../../../fonts/LiberationSerif-Regular.ttf"));
     add(&mut fonts, "ob_liberation_mono", include_bytes!("../../../fonts/LiberationMono-Regular.ttf"));
     add(&mut fonts, "ob_roboto_regular", include_bytes!("../../../fonts/Roboto-Regular.ttf"));
+    add(&mut fonts, "ob_nunito_bold", include_bytes!("../../../fonts/Nunito-Bold.ttf"));
 
     let default_prop_tail: Vec<String> = fonts
         .families
@@ -240,6 +242,8 @@ fn build_unified_font_definitions() -> FontDefinitions {
     fonts.families.insert(FontFamily::Name("math".into()), serif_chain);
     fonts.families.insert(FontFamily::Name("math-italic".into()), cell_italic);
     fonts.families.insert(FontFamily::Name("math-bold".into()), cell_bold);
+    let launch_rounded = with_tail(&["ob_nunito_bold", "ob_inter_bold"], &default_prop_tail);
+    fonts.families.insert(FontFamily::Name("ob_launch_rounded".into()), launch_rounded);
 
     // Phase B1: Load any user-imported .ttf/.otf fonts from filesDir/user_fonts/
     let user_dir = android_saf_bridge::user_fonts_dir();
@@ -559,6 +563,10 @@ struct OfficeBreakPcSuite {
     touch_gestures: TouchGestureState,
     unified_fonts: FontDefinitions,
     pending_post_open_export: Option<(u8, SuiteKind, String, ExportDelivery)>,
+    show_compact_tools: bool,
+    pending_close_tab_idx: Option<usize>,
+    pending_save_and_close_tab_id: Option<(u64, u8)>,
+    launch_started_at: Option<Instant>,
 }
 
 impl OfficeBreakPcSuite {
@@ -591,6 +599,10 @@ impl OfficeBreakPcSuite {
             touch_gestures: TouchGestureState::default(),
             unified_fonts,
             pending_post_open_export: None,
+            show_compact_tools: false,
+            pending_close_tab_idx: None,
+            pending_save_and_close_tab_id: None,
+            launch_started_at: Some(Instant::now()),
         };
 
         if !show_home {
@@ -820,6 +832,59 @@ impl OfficeBreakPcSuite {
         }
     }
 
+    fn trigger_recovery_snapshot_for_tab(&self, tab: &OpenTab) {
+        let fname = if tab.title.contains('.') {
+            tab.title.clone()
+        } else {
+            format!("{}.{}", tab.title, tab.kind.ext())
+        };
+        match &tab.engine {
+            TabEngine::Word(_, tx, _) => {
+                let staged = allocate_staged_export(&fname, ExportDelivery::RecoveryOnly(SuiteKind::DocBreak));
+                let (req, _) = WordControlRequest::new(
+                    "engine.execute",
+                    json!({ "command": "file.saveAs", "params": { "path": staged } }),
+                );
+                let _ = tx.send(req);
+            }
+            TabEngine::Slide(_, tx, _) => {
+                let staged = allocate_staged_export(&fname, ExportDelivery::RecoveryOnly(SuiteKind::SlideBreak));
+                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
+                let _ = tx.send(req);
+            }
+            TabEngine::Sheet(_, _, _) => {}
+        }
+    }
+
+    fn save_tab_to_library(&mut self, idx: usize) {
+        let Some(tab) = self.tabs.get(idx) else { return };
+        let kind = tab.kind;
+        let fname = if tab.title.contains('.') {
+            tab.title.clone()
+        } else {
+            format!("{}.{}", tab.title, kind.ext())
+        };
+        let tag = self.home.tag_filter.clone().unwrap_or_else(|| "General".into());
+        match &tab.engine {
+            TabEngine::Word(_, tx, _) => {
+                let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
+                let (req, _) = WordControlRequest::new(
+                    "engine.execute",
+                    json!({ "command": "file.saveAs", "params": { "path": staged } }),
+                );
+                let _ = tx.send(req);
+            }
+            TabEngine::Slide(_, tx, _) => {
+                let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
+                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
+                let _ = tx.send(req);
+            }
+            TabEngine::Sheet(_, _, _) => {
+                self.home.status_banner = Some("Use Eclipse Break File → Save As to export your workbook.".into());
+            }
+        }
+    }
+
     fn send_cmd_to_active_or_kind(&self, kind: SuiteKind, command: &str, params: serde_json::Value) {
         let target = self
             .active_tab_idx
@@ -858,6 +923,9 @@ impl OfficeBreakPcSuite {
                             self.home.upsert_library_doc(&item.display_name, kind, &tag, &bytes);
                             self.home.write_recovery_snapshot(kind, &item.display_name, &bytes);
                         }
+                        ExportDelivery::RecoveryOnly(kind) => {
+                            self.home.write_recovery_snapshot(kind, &item.display_name, &bytes);
+                        }
                         ExportDelivery::SaveToDevice => {
                             let _ = android_saf_bridge::launch_save_picker(&item.display_name, &bytes);
                         }
@@ -881,8 +949,20 @@ impl OfficeBreakPcSuite {
     }
 
     fn handle_back_pressed(&mut self) {
-        // Priority: (1) modals -> (2) context mini-bar -> (3) Draw Mode -> (4) Editor -> Home
+        // Priority: (1) modals -> (2) compact tools / drawer -> (3) context mini-bar -> (4) Draw Mode -> (5) Editor -> Home
+        if self.pending_close_tab_idx.is_some() {
+            self.pending_close_tab_idx = None;
+            return;
+        }
         if self.home.close_top_modal() {
+            return;
+        }
+        if self.show_compact_tools {
+            self.show_compact_tools = false;
+            return;
+        }
+        if self.home.sidebar_open_compact {
+            self.home.sidebar_open_compact = false;
             return;
         }
         if self.context_menu_pos.is_some() {
@@ -917,6 +997,15 @@ impl OfficeBreakPcSuite {
                     self.unified_fonts = build_unified_font_definitions();
                     ctx.set_fonts(self.unified_fonts.clone());
                     ctx.request_repaint();
+                }
+                NativeBridgeEvent::AppPaused => {
+                    if self.home.options.autosave_projects {
+                        for tab in &self.tabs {
+                            self.trigger_recovery_snapshot_for_tab(tab);
+                        }
+                    }
+                    self.home.save_index();
+                    self.home.save_options();
                 }
                 NativeBridgeEvent::SwitchApp(hint) => {
                     let kind = match hint {
@@ -1263,7 +1352,12 @@ impl OfficeBreakPcSuite {
 
     fn render_context_mini_bar(&mut self, ctx: &egui::Context) {
         let Some(pos) = self.context_menu_pos else { return };
-        let anchor = pos2((pos.x - 130.0).max(12.0), (pos.y - 54.0).max(70.0));
+        let screen_w = ctx.content_rect().width().max(320.0);
+        let max_bar_w = (screen_w - 24.0).min(360.0);
+        let anchor = pos2(
+            (pos.x - max_bar_w * 0.5).clamp(12.0, (screen_w - max_bar_w - 12.0).max(12.0)),
+            (pos.y - 54.0).max(70.0),
+        );
         let mut dismiss = false;
         let active_kind = self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| t.kind);
 
@@ -1274,7 +1368,8 @@ impl OfficeBreakPcSuite {
                 SilicaPalette::from_tier(self.home.effective_silica_tier())
                     .floating_bar_frame()
                     .show(ui, |bar| {
-                        bar.horizontal_centered(|h| {
+                        bar.set_max_width(max_bar_w);
+                        bar.horizontal_wrapped(|h| {
                             let c = Color32::WHITE;
                             if h.button(RichText::new("Cut").size(12.5).color(c)).clicked() {
                                 self.pending_synthetic_events.push(Event::Cut);
@@ -1335,8 +1430,32 @@ impl eframe::App for OfficeBreakPcSuite {
             self.context_menu_pos = Some(pos);
         }
 
+        // Phone-only adaptive viewport scaling for desktop-ribbon editors (Doc/Eclipse/Slide Break).
+        // Detects phones in BOTH portrait & landscape via Android's smallest-width rule (min(w, h) < 600dp).
+        // Tablets (min_dim >= 600dp, e.g. OnePlus Pad 3) stay at 1.0 zoom 100% untouched.
+        let cur_zoom = ctx.zoom_factor().max(0.1);
+        let rect_now = ctx.content_rect();
+        let native_w = rect_now.width() * cur_zoom;
+        let native_h = rect_now.height() * cur_zoom;
+        let is_phone_device = native_w > 100.0 && native_h > 100.0 && native_w.min(native_h) < 600.0;
+        let desired_zoom = if self.show_home || self.active_tab_idx.is_none() || !is_phone_device {
+            1.0
+        } else {
+            // Target logical dimensions driven by Settings -> Phone Editor Scale (tablets stay 100% untouched)
+            let (target_w, target_h) = self.home.options.phone_scale.target_dims();
+            let zx = native_w / target_w;
+            let zy = native_h / target_h;
+            zx.min(zy).clamp(0.46, 1.0)
+        };
+        if (cur_zoom - desired_zoom).abs() > 0.01 {
+            ctx.set_zoom_factor(desired_zoom);
+        }
+
         // Keep Android Back priority flag synchronized without blocking UI thread
-        let can_consume_back = self.home.has_open_modal()
+        let can_consume_back = self.pending_close_tab_idx.is_some()
+            || self.home.has_open_modal()
+            || self.show_compact_tools
+            || self.home.sidebar_open_compact
             || self.context_menu_pos.is_some()
             || self.draw_mode_active
             || !self.show_home;
@@ -1347,6 +1466,14 @@ impl eframe::App for OfficeBreakPcSuite {
                 TabEngine::Word(w, _, _) => w.logic(ctx),
                 TabEngine::Sheet(s, _, _) => s.logic(ctx),
                 TabEngine::Slide(d, _, _) => d.logic(ctx),
+            }
+        }
+        if let Some((tab_id, delay)) = self.pending_save_and_close_tab_id.take() {
+            if delay > 0 {
+                self.pending_save_and_close_tab_id = Some((tab_id, delay - 1));
+                ctx.request_repaint();
+            } else if let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) {
+                self.close_tab(pos);
             }
         }
         if let Some((delay, kind, pdf_name, delivery)) = self.pending_post_open_export.take() {
@@ -1396,22 +1523,35 @@ impl eframe::App for OfficeBreakPcSuite {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let top_pad = android_saf_bridge::inset_top_dp().clamp(18, 28) as i8;
+        let zoom = ui.ctx().zoom_factor().max(0.5);
+        let top_inset_dp = android_saf_bridge::inset_top_dp().clamp(18, 32) as f32;
+        let top_pad = (top_inset_dp / zoom).round().clamp(18.0, 56.0) as i8;
+        let screen_rect = ui.ctx().content_rect();
+        let screen_w = screen_rect.width();
+        let native_w = screen_w * zoom;
+        let native_h = screen_rect.height() * zoom;
+        let is_phone = native_w > 100.0 && native_h > 100.0 && native_w.min(native_h) < 600.0;
+        let is_compact = screen_w < 680.0;
+        if !is_compact {
+            self.show_compact_tools = false;
+        }
+        if !is_phone {
+            self.home.sidebar_open_compact = false;
+        }
         let tier = self.home.effective_silica_tier();
         let pal = SilicaPalette::from_tier(tier);
         if self.show_home {
             molten_silica::paint_ambient_backdrop(ui.ctx(), tier, self.home.options.reduce_motion);
         }
         let top_bg = pal.bg_topbar;
-
-        egui::Panel::top("office_break_suite_switcher")
+        let top_resp = egui::Panel::top("office_break_suite_switcher")
             .frame(
                 egui::Frame::NONE
                     .fill(top_bg)
                     .stroke(Stroke::new(1.0, pal.border_subtle))
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
+                        left: if is_compact { 8 } else { 10 },
+                        right: if is_compact { 8 } else { 10 },
                         top: top_pad,
                         bottom: 4,
                     }),
@@ -1427,8 +1567,33 @@ impl eframe::App for OfficeBreakPcSuite {
                 let mut swap_pair: Option<(usize, usize)> = None;
 
                 bar.horizontal(|h| {
+                    h.spacing_mut().item_spacing.x = if is_compact { 5.0 } else { 6.0 };
+
+                    if is_phone && self.show_home {
+                        let menu_active = self.home.sidebar_open_compact;
+                        let menu_btn = egui::Button::new(
+                            RichText::new(if menu_active { "×" } else { "☰" })
+                                .size(15.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(if menu_active {
+                            Color32::from_rgb(37, 99, 235)
+                        } else {
+                            Color32::from_rgb(30, 41, 59)
+                        })
+                        .min_size(vec2(30.0, 28.0))
+                        .corner_radius(CornerRadius::same(10));
+                        if h.add(menu_btn).clicked() {
+                            self.home.sidebar_open_compact = !self.home.sidebar_open_compact;
+                            self.show_compact_tools = false;
+                        }
+                    }
+
+                    let home_lbl = if is_compact && screen_w < 370.0 { "🏠" } else { "🏠  Home" };
+                    let home_min_w = if is_compact && screen_w < 370.0 { 36.0 } else if is_compact { 68.0 } else { 76.0 };
                     let home_btn = egui::Button::new(
-                        RichText::new("🏠  Home").strong().color(if self.show_home {
+                        RichText::new(home_lbl).strong().color(if self.show_home {
                             Color32::WHITE
                         } else {
                             Color32::from_rgb(203, 213, 225)
@@ -1439,160 +1604,205 @@ impl eframe::App for OfficeBreakPcSuite {
                     } else {
                         Color32::from_rgb(24, 33, 56)
                     })
-                    .min_size(vec2(76.0, 28.0))
+                    .min_size(vec2(home_min_w, 28.0))
                     .corner_radius(CornerRadius::same(14));
                     if h.add(home_btn).clicked() {
                         self.show_home = true;
                         self.context_menu_pos = None;
+                        self.show_compact_tools = false;
                     }
+
+                    // Strictly reserve width for right-side controls so the middle tab strip
+                    // clips cleanly and NEVER overlaps Home or right-side buttons.
+                    let right_reserve = if is_compact { 42.0 } else { 316.0 };
+                    let mid_w = (h.available_width() - right_reserve).max(48.0);
+
+                    h.allocate_ui_with_layout(
+                        vec2(mid_w, 30.0),
+                        Layout::left_to_right(Align::Center),
+                        |mid| {
+                            ScrollArea::horizontal()
+                                .id_salt("ob_pill_tab_strip")
+                                .max_width(mid_w)
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                                .show(mid, |strip| {
+                                    strip.horizontal(|th| {
+                                        th.spacing_mut().item_spacing.x = 6.0;
+                                        if self.tabs.is_empty() {
+                                            for (kind, lbl) in [
+                                                (SuiteKind::DocBreak, "W + Doc"),
+                                                (SuiteKind::EclipseBreak, "X + Sheet"),
+                                                (SuiteKind::SlideBreak, "P + Slide"),
+                                            ] {
+                                                let (_, col) = kind.badge();
+                                                if th
+                                                    .add(
+                                                        egui::Button::new(RichText::new(lbl).size(12.0).strong().color(col))
+                                                            .corner_radius(CornerRadius::same(14))
+                                                            .min_size(vec2(0.0, 26.0)),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    let name = format!("Document.{}", kind.ext());
+                                                    self.home.sidebar_open_compact = false;
+                                                    self.show_compact_tools = false;
+                                                    self.open_new_tab(kind, name, Some("blank"), false, th.ctx());
+                                                }
+                                            }
+                                        } else {
+                                            for i in 0..self.tabs.len() {
+                                                let tab_id = self.tabs[i].id;
+                                                let tab_kind = self.tabs[i].kind;
+                                                let tab_title = self.tabs[i].title.clone();
+                                                let is_active = !self.show_home && self.active_tab_idx == Some(i);
+                                                let (badge, badge_col) = tab_kind.badge();
+                                                let fill = pal.tab_pill_fill(is_active, badge_col);
+                                                let stroke = if is_active {
+                                                    Stroke::new(1.2, badge_col)
+                                                } else {
+                                                    Stroke::new(1.0, Color32::from_rgb(42, 56, 88))
+                                                };
+                                                let pill_resp = egui::Frame::new()
+                                                    .fill(fill)
+                                                    .stroke(stroke)
+                                                    .corner_radius(CornerRadius::same(16))
+                                                    .inner_margin(Margin::symmetric(8, 3))
+                                                    .show(th, |pill| {
+                                                        pill.horizontal(|ph| {
+                                                            ph.label(RichText::new(badge).strong().size(12.0).color(badge_col));
+                                                            let max_chars = if is_compact { 10 } else { 14 };
+                                                            let short_title: String = if tab_title.chars().count() > max_chars {
+                                                                format!("{}…", tab_title.chars().take(max_chars - 1).collect::<String>())
+                                                            } else {
+                                                                tab_title.clone()
+                                                            };
+                                                            let title_resp = ph.add(
+                                                                egui::Button::new(RichText::new(&short_title).size(12.0).color(Color32::WHITE))
+                                                                    .frame(false)
+                                                                    .sense(egui::Sense::click_and_drag()),
+                                                            );
+                                                            if title_resp.clicked() {
+                                                                self.active_tab_idx = Some(i);
+                                                                self.show_home = false;
+                                                                self.context_menu_pos = None;
+                                                                self.show_compact_tools = false;
+                                                                self.home.sidebar_open_compact = false;
+                                                                self.home.active_export_kind = tab_kind;
+                                                                self.home.active_doc_name = tab_title.clone();
+                                                            }
+                                                            if title_resp.drag_started() {
+                                                                self.dragging_tab_id = Some(tab_id);
+                                                            }
+                                                            if self.dragging_tab_id == Some(tab_id) && title_resp.dragged() {
+                                                                let dx = title_resp.drag_delta().x;
+                                                                if dx > 18.0 && i + 1 < self.tabs.len() {
+                                                                    swap_pair = Some((i, i + 1));
+                                                                } else if dx < -18.0 && i > 0 {
+                                                                    swap_pair = Some((i, i - 1));
+                                                                }
+                                                            }
+                                                            if title_resp.drag_stopped() && self.dragging_tab_id == Some(tab_id) {
+                                                                self.dragging_tab_id = None;
+                                                            }
+                                                            if ph
+                                                                .add(
+                                                                    egui::Button::new(
+                                                                        RichText::new("×").size(13.0).strong().color(Color32::from_rgb(203, 213, 225)),
+                                                                    )
+                                                                    .fill(Color32::from_rgb(38, 52, 84))
+                                                                    .corner_radius(CornerRadius::same(10))
+                                                                    .min_size(vec2(22.0, 20.0)),
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                close_idx = Some(i);
+                                                            }
+                                                        });
+                                                    })
+                                                    .response;
+                                                if is_active {
+                                                    molten_silica::paint_sliding_tab_highlight(
+                                                        th,
+                                                        pill_resp.rect,
+                                                        badge_col,
+                                                        tier,
+                                                        self.home.options.reduce_motion,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    });
+                                });
+                        },
+                    );
 
                     h.with_layout(Layout::right_to_left(Align::Center), |rt| {
                         let btn_col = Color32::from_rgb(226, 232, 240);
-                        let kbd_label = if self.touch_keyboard_locked { "🔒 Kbd" } else { "🔓 Kbd" };
-                        let kbd_fill = if self.touch_keyboard_locked {
-                            Color32::from_rgb(153, 27, 27)
-                        } else {
-                            Color32::from_rgb(30, 41, 59)
-                        };
-                        if rt.add(egui::Button::new(RichText::new(kbd_label).size(12.0).color(Color32::WHITE)).fill(kbd_fill).corner_radius(CornerRadius::same(12))).clicked() {
-                            self.touch_keyboard_locked = !self.touch_keyboard_locked;
-                            if self.touch_keyboard_locked {
-                                self.android_app.hide_soft_input(true);
+                        if is_compact {
+                            let tools_btn = egui::Button::new(
+                                RichText::new("•••").size(12.0).strong().color(Color32::WHITE),
+                            )
+                            .fill(if self.show_compact_tools {
+                                Color32::from_rgb(37, 99, 235)
                             } else {
-                                self.android_app.show_soft_input(true);
+                                Color32::from_rgb(30, 41, 59)
+                            })
+                            .min_size(vec2(34.0, 28.0))
+                            .corner_radius(CornerRadius::same(10));
+                            if rt.add(tools_btn).clicked() {
+                                self.show_compact_tools = !self.show_compact_tools;
+                                self.home.sidebar_open_compact = false;
                             }
-                        }
-                        let draw_fill = if self.draw_mode_active {
-                            Color32::from_rgb(217, 119, 6)
                         } else {
-                            Color32::from_rgb(30, 41, 59)
-                        };
-                        if rt.add(egui::Button::new(RichText::new("Draw").size(12.0).color(Color32::WHITE)).fill(draw_fill).corner_radius(CornerRadius::same(10))).clicked() {
-                            self.draw_mode_active = !self.draw_mode_active;
-                        }
-                        if rt.add(egui::Button::new(RichText::new("A+").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
-                            self.pending_canvas_zoom = Some(1.12);
-                        }
-                        if rt.add(egui::Button::new(RichText::new("A-").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
-                            self.pending_canvas_zoom = Some(0.88);
-                        }
-                        if rt.add(egui::Button::new(RichText::new("PDF").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
-                            if let Some(idx) = self.active_tab_idx {
-                                if let Some(t) = self.tabs.get(idx) {
-                                    self.home.active_export_kind = t.kind;
-                                    self.home.active_doc_name = t.title.clone();
+                            let kbd_label = if self.touch_keyboard_locked { "🔒 Kbd" } else { "🔓 Kbd" };
+                            let kbd_fill = if self.touch_keyboard_locked {
+                                Color32::from_rgb(153, 27, 27)
+                            } else {
+                                Color32::from_rgb(30, 41, 59)
+                            };
+                            if rt.add(egui::Button::new(RichText::new(kbd_label).size(12.0).color(Color32::WHITE)).fill(kbd_fill).corner_radius(CornerRadius::same(12))).clicked() {
+                                self.touch_keyboard_locked = !self.touch_keyboard_locked;
+                                if self.touch_keyboard_locked {
+                                    self.android_app.hide_soft_input(true);
+                                } else {
+                                    self.android_app.show_soft_input(true);
                                 }
                             }
-                            self.home.section = HomeSection::ExportPrint;
-                            self.show_home = true;
-                        }
-                        if rt.add(egui::Button::new(RichText::new("Open").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
-                            if self.tabs.len() >= MAX_TABS {
-                                self.home.status_banner = Some(format!(
-                                    "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
-                                ));
-                                self.show_home = true;
+                            let draw_fill = if self.draw_mode_active {
+                                Color32::from_rgb(217, 119, 6)
                             } else {
-                                android_saf_bridge::launch_open_picker(-1, "document", 0);
+                                Color32::from_rgb(30, 41, 59)
+                            };
+                            if rt.add(egui::Button::new(RichText::new("Draw").size(12.0).color(Color32::WHITE)).fill(draw_fill).corner_radius(CornerRadius::same(10))).clicked() {
+                                self.draw_mode_active = !self.draw_mode_active;
+                            }
+                            if rt.add(egui::Button::new(RichText::new("A+").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                                self.pending_canvas_zoom = Some(1.12);
+                            }
+                            if rt.add(egui::Button::new(RichText::new("A-").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                                self.pending_canvas_zoom = Some(0.88);
+                            }
+                            if rt.add(egui::Button::new(RichText::new("PDF").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                                if let Some(idx) = self.active_tab_idx {
+                                    if let Some(t) = self.tabs.get(idx) {
+                                        self.home.active_export_kind = t.kind;
+                                        self.home.active_doc_name = t.title.clone();
+                                    }
+                                }
+                                self.home.section = HomeSection::ExportPrint;
+                                self.show_home = true;
+                            }
+                            if rt.add(egui::Button::new(RichText::new("Open").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                                if self.tabs.len() >= MAX_TABS {
+                                    self.home.status_banner = Some(format!(
+                                        "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
+                                    ));
+                                    self.show_home = true;
+                                } else {
+                                    android_saf_bridge::launch_open_picker(-1, "document", 0);
+                                }
                             }
                         }
-
-                        rt.with_layout(Layout::left_to_right(Align::Center), |mid| {
-                            ScrollArea::horizontal()
-                                .id_salt("ob_pill_tab_strip")
-                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                                .show(mid, |strip| {
-                                strip.horizontal(|th| {
-                                    th.spacing_mut().item_spacing.x = 6.0;
-                                    if self.tabs.is_empty() {
-                                        for (kind, lbl) in [
-                                            (SuiteKind::DocBreak, "W  + Doc"),
-                                            (SuiteKind::EclipseBreak, "X  + Sheet"),
-                                            (SuiteKind::SlideBreak, "P  + Slide"),
-                                        ] {
-                                            let (_, col) = kind.badge();
-                                            if th.add(egui::Button::new(RichText::new(lbl).size(12.0).strong().color(col)).corner_radius(CornerRadius::same(14))).clicked() {
-                                                let name = format!("Document.{}", kind.ext());
-                                                self.open_new_tab(kind, name, Some("blank"), false, th.ctx());
-                                            }
-                                        }
-                                    } else {
-                                        for i in 0..self.tabs.len() {
-                                            let tab_id = self.tabs[i].id;
-                                            let tab_kind = self.tabs[i].kind;
-                                            let tab_title = self.tabs[i].title.clone();
-                                            let is_active = !self.show_home && self.active_tab_idx == Some(i);
-                                            let (badge, badge_col) = tab_kind.badge();
-                                            let fill = pal.tab_pill_fill(is_active, badge_col);
-                                            let stroke = if is_active {
-                                                Stroke::new(1.2, badge_col)
-                                            } else {
-                                                Stroke::new(1.0, Color32::from_rgb(42, 56, 88))
-                                            };
-                                            let pill_resp = egui::Frame::new()
-                                                .fill(fill)
-                                                .stroke(stroke)
-                                                .corner_radius(CornerRadius::same(16))
-                                                .inner_margin(Margin::symmetric(10, 4))
-                                                .show(th, |pill| {
-                                                    pill.horizontal(|ph| {
-                                                        ph.label(RichText::new(badge).strong().size(12.0).color(badge_col));
-                                                        let short_title: String = if tab_title.chars().count() > 14 {
-                                                            format!("{}…", tab_title.chars().take(13).collect::<String>())
-                                                        } else {
-                                                            tab_title.clone()
-                                                        };
-                                                        let title_resp = ph.add(
-                                                            egui::Button::new(RichText::new(&short_title).size(12.0).color(Color32::WHITE))
-                                                                .frame(false)
-                                                                .sense(egui::Sense::click_and_drag()),
-                                                        );
-                                                        if title_resp.clicked() {
-                                                            self.active_tab_idx = Some(i);
-                                                            self.show_home = false;
-                                                            self.context_menu_pos = None;
-                                                            self.home.active_export_kind = tab_kind;
-                                                            self.home.active_doc_name = tab_title.clone();
-                                                        }
-                                                        if title_resp.drag_started() {
-                                                            self.dragging_tab_id = Some(tab_id);
-                                                        }
-                                                        if self.dragging_tab_id == Some(tab_id) && title_resp.dragged() {
-                                                            let dx = title_resp.drag_delta().x;
-                                                            if dx > 18.0 && i + 1 < self.tabs.len() {
-                                                                swap_pair = Some((i, i + 1));
-                                                            } else if dx < -18.0 && i > 0 {
-                                                                swap_pair = Some((i, i - 1));
-                                                            }
-                                                        }
-                                                        if title_resp.drag_stopped() && self.dragging_tab_id == Some(tab_id) {
-                                                            self.dragging_tab_id = None;
-                                                        }
-                                                        if ph.add(
-                                                            egui::Button::new(RichText::new("×").size(13.0).strong().color(Color32::from_rgb(203, 213, 225)))
-                                                                .fill(Color32::from_rgb(38, 52, 84))
-                                                                .corner_radius(CornerRadius::same(10))
-                                                                .min_size(vec2(22.0, 20.0)),
-                                                        ).clicked() {
-                                                            close_idx = Some(i);
-                                                        }
-                                                    });
-                                                })
-                                                .response;
-                                            if is_active {
-                                                molten_silica::paint_sliding_tab_highlight(
-                                                    th,
-                                                    pill_resp.rect,
-                                                    badge_col,
-                                                    tier,
-                                                    self.home.options.reduce_motion,
-                                                );
-                                            }
-                                        }
-                                    }
-                                });
-                            });
-                        });
                     });
                 });
 
@@ -1607,9 +1817,90 @@ impl eframe::App for OfficeBreakPcSuite {
                     }
                 }
                 if let Some(ci) = close_idx {
-                    self.close_tab(ci);
+                    self.pending_close_tab_idx = Some(ci);
                 }
             });
+        let top_bar_bottom = top_resp.response.rect.bottom();
+
+        if is_compact && self.show_compact_tools {
+            let pop_w = (screen_w - 20.0).min(290.0);
+            let pop_pos = pos2((screen_w - pop_w - 10.0).max(10.0), top_bar_bottom + 6.0);
+            let mut dismiss_tools = false;
+            let pop_resp = Area::new(Id::unique("ob_compact_tools_popover"))
+                .fixed_pos(pop_pos)
+                .order(Order::Foreground)
+                .show(ui.ctx(), |pui| {
+                    pal.floating_bar_frame().show(pui, |box_ui| {
+                        box_ui.set_max_width(pop_w);
+                        box_ui.horizontal_wrapped(|h| {
+                            h.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                            let btn_col = Color32::from_rgb(226, 232, 240);
+                            if h.add(egui::Button::new(RichText::new("Open").size(12.5).color(btn_col)).corner_radius(CornerRadius::same(8))).clicked() {
+                                if self.tabs.len() >= MAX_TABS {
+                                    self.home.status_banner = Some(format!(
+                                        "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
+                                    ));
+                                    self.show_home = true;
+                                } else {
+                                    android_saf_bridge::launch_open_picker(-1, "document", 0);
+                                }
+                                dismiss_tools = true;
+                            }
+                            if h.add(egui::Button::new(RichText::new("PDF").size(12.5).color(btn_col)).corner_radius(CornerRadius::same(8))).clicked() {
+                                if let Some(idx) = self.active_tab_idx {
+                                    if let Some(t) = self.tabs.get(idx) {
+                                        self.home.active_export_kind = t.kind;
+                                        self.home.active_doc_name = t.title.clone();
+                                    }
+                                }
+                                self.home.section = HomeSection::ExportPrint;
+                                self.show_home = true;
+                                dismiss_tools = true;
+                            }
+                            if h.add(egui::Button::new(RichText::new("A-").size(12.5).color(btn_col)).corner_radius(CornerRadius::same(8))).clicked() {
+                                self.pending_canvas_zoom = Some(0.88);
+                            }
+                            if h.add(egui::Button::new(RichText::new("A+").size(12.5).color(btn_col)).corner_radius(CornerRadius::same(8))).clicked() {
+                                self.pending_canvas_zoom = Some(1.12);
+                            }
+                            let draw_fill = if self.draw_mode_active {
+                                Color32::from_rgb(217, 119, 6)
+                            } else {
+                                Color32::from_rgb(30, 41, 59)
+                            };
+                            if h.add(egui::Button::new(RichText::new("Draw").size(12.5).color(Color32::WHITE)).fill(draw_fill).corner_radius(CornerRadius::same(8))).clicked() {
+                                self.draw_mode_active = !self.draw_mode_active;
+                                dismiss_tools = true;
+                            }
+                            let kbd_label = if self.touch_keyboard_locked { "🔒 Kbd" } else { "🔓 Kbd" };
+                            let kbd_fill = if self.touch_keyboard_locked {
+                                Color32::from_rgb(153, 27, 27)
+                            } else {
+                                Color32::from_rgb(30, 41, 59)
+                            };
+                            if h.add(egui::Button::new(RichText::new(kbd_label).size(12.5).color(Color32::WHITE)).fill(kbd_fill).corner_radius(CornerRadius::same(8))).clicked() {
+                                self.touch_keyboard_locked = !self.touch_keyboard_locked;
+                                if self.touch_keyboard_locked {
+                                    self.android_app.hide_soft_input(true);
+                                } else {
+                                    self.android_app.show_soft_input(true);
+                                }
+                                dismiss_tools = true;
+                            }
+                        });
+                    });
+                });
+            let tapped_outside = ui.ctx().input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .map(|p| !pop_resp.response.rect.contains(p) && p.y > top_bar_bottom)
+                        .unwrap_or(false)
+            });
+            if dismiss_tools || tapped_outside {
+                self.show_compact_tools = false;
+            }
+        }
 
         if self.touch_keyboard_locked && !self.show_home {
             self.android_app.hide_soft_input(true);
@@ -1626,6 +1917,141 @@ impl eframe::App for OfficeBreakPcSuite {
             }
             self.render_context_mini_bar(ui.ctx());
         }
+        // Suite-level hardware keyboard shortcuts (ideal for OnePlus Pad 3 + external keyboard)
+        let (kb_save, kb_close, kb_next_tab, kb_prev_tab, kb_new) = ui.ctx().input_mut(|i| {
+            let save = i.consume_key(Modifiers::COMMAND, Key::S);
+            let close = i.consume_key(Modifiers::COMMAND, Key::W);
+            let prev = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab);
+            let next = !prev && i.consume_key(Modifiers::COMMAND, Key::Tab);
+            let new_doc = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
+            (save, close, next, prev, new_doc)
+        });
+        if kb_save && !self.show_home {
+            if let Some(idx) = self.active_tab_idx {
+                self.save_tab_to_library(idx);
+            }
+        }
+        if kb_close && !self.show_home {
+            if let Some(idx) = self.active_tab_idx {
+                self.pending_close_tab_idx = Some(idx);
+            }
+        }
+        if (kb_next_tab || kb_prev_tab) && self.tabs.len() > 1 {
+            let len = self.tabs.len();
+            let cur = self.active_tab_idx.unwrap_or(0);
+            let next_idx = if kb_prev_tab { (cur + len - 1) % len } else { (cur + 1) % len };
+            self.active_tab_idx = Some(next_idx);
+            self.show_home = false;
+            self.context_menu_pos = None;
+            self.home.active_export_kind = self.tabs[next_idx].kind;
+            self.home.active_doc_name = self.tabs[next_idx].title.clone();
+        }
+        if kb_new {
+            self.show_home = true;
+            self.home.show_create_modal = true;
+            self.home.sidebar_open_compact = false;
+            self.show_compact_tools = false;
+        }
+
+        // Unsaved-changes Close Tab confirmation modal (Molten Silica Foreground)
+        if let Some(target_idx) = self.pending_close_tab_idx {
+            if target_idx < self.tabs.len() {
+                let tab_id = self.tabs[target_idx].id;
+                let tab_title = self.tabs[target_idx].title.clone();
+                let tab_kind = self.tabs[target_idx].kind;
+                let max_w = (ui.ctx().content_rect().width() - 24.0).clamp(260.0, 380.0);
+                let mut do_save_close = false;
+                let mut do_discard_close = false;
+                let mut do_cancel = false;
+                let tier = self.home.effective_silica_tier();
+                let pal = SilicaPalette::from_tier(tier);
+                let motion = molten_silica::modal_motion(ui.ctx(), "ob_modal_close_tab", true, self.home.options.reduce_motion);
+
+                egui::Window::new("Close Tab?")
+                    .order(Order::Foreground)
+                    .title_bar(false)
+                    .collapsible(false)
+                    .resizable(false)
+                    .frame(pal.modal_frame(motion))
+                    .min_width(max_w.min(340.0))
+                    .max_width(max_w)
+                    .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                    .show(ui.ctx(), |w| {
+                        if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) {
+                            molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, tier, self.home.options.reduce_motion);
+                        }
+                        w.horizontal(|hdr| {
+                            hdr.label(RichText::new("Close Tab?").size(16.5).strong().color(pal.text_main));
+                            hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(pal.text_dim)).frame(false)).clicked() {
+                                    do_cancel = true;
+                                }
+                            });
+                        });
+                        w.add_space(6.0);
+                        w.separator();
+                        w.add_space(8.0);
+                        let note = if tab_kind == SuiteKind::EclipseBreak {
+                            format!("Close "{tab_title}"? Any unsaved changes in this workbook will be lost unless exported.")
+                        } else {
+                            format!("Save "{tab_title}" to My documents before closing?")
+                        };
+                        w.label(RichText::new(note).size(12.5).color(pal.text_dim));
+                        w.add_space(12.0);
+                        w.horizontal_wrapped(|h| {
+                            if tab_kind != SuiteKind::EclipseBreak {
+                                if h.add(
+                                    egui::Button::new(RichText::new("Save & Close").strong().color(Color32::WHITE))
+                                        .fill(pal.accent_blue)
+                                        .corner_radius(CornerRadius::same(8)),
+                                ).clicked() {
+                                    do_save_close = true;
+                                }
+                            }
+                            if h.add(
+                                egui::Button::new(RichText::new("Discard & Close").color(Color32::from_rgb(248, 113, 113)))
+                                    .fill(Color32::from_rgb(30, 20, 30))
+                                    .stroke(Stroke::new(1.0, Color32::from_rgb(127, 29, 29)))
+                                    .corner_radius(CornerRadius::same(8)),
+                            ).clicked() {
+                                do_discard_close = true;
+                            }
+                            if h.add(
+                                egui::Button::new(RichText::new("Cancel").color(pal.text_main))
+                                    .corner_radius(CornerRadius::same(8)),
+                            ).clicked() {
+                                do_cancel = true;
+                            }
+                        });
+                    });
+
+                if do_save_close {
+                    self.save_tab_to_library(target_idx);
+                    self.pending_save_and_close_tab_id = Some((tab_id, 4));
+                    self.pending_close_tab_idx = None;
+                    ui.ctx().request_repaint();
+                } else if do_discard_close {
+                    self.close_tab(target_idx);
+                    self.pending_close_tab_idx = None;
+                } else if do_cancel {
+                    self.pending_close_tab_idx = None;
+                }
+            } else {
+                self.pending_close_tab_idx = None;
+            }
+        }
+
+        if let Some(t0) = self.launch_started_at {
+            let still_showing = molten_silica::render_launch_face(
+                ui.ctx(),
+                t0.elapsed().as_secs_f32(),
+                self.home.options.reduce_motion,
+            );
+            if !still_showing {
+                self.launch_started_at = None;
+            }
+        }
+
         ensure_unified_fonts(ui.ctx(), &self.unified_fonts);
     }
 }

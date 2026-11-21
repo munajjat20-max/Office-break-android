@@ -29,6 +29,7 @@ pub enum NativeBridgeEvent {
     BackPressed,
     SystemThemeChanged(bool),
     UserFontsChanged,
+    AppPaused,
 }
 
 struct AndroidHost {
@@ -396,6 +397,18 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
 ) {
     if let Ok(mut q) = queue().lock() {
         q.push(NativeBridgeEvent::UserFontsChanged);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnAppPaused<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _this: JClass<'local>,
+) {
+    if let Ok(mut q) = queue().lock() {
+        q.push(NativeBridgeEvent::AppPaused);
     }
 }
 

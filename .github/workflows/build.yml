@@ -12,6 +12,8 @@ jobs:
   release:
     name: Test, Lint & Signed Release APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: android
@@ -106,6 +108,21 @@ jobs:
         with:
           name: OfficeBreak-v${{ env.APP_VERSION }}-Release
           path: OfficeBreak-v${{ env.APP_VERSION }}-Release.apk
+
+      - name: Publish GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v') && env.APP_VERSION != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APK="../OfficeBreak-v${APP_VERSION}-Release.apk"
+          if [ -f "$APK" ]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$APK" --clobber
+            else
+              gh release create "$TAG" "$APK" --title "Office Break ${TAG}" --generate-notes
+            fi
+          fi
 
   debug:
     name: Assemble Debug APK (Fast ARM64)

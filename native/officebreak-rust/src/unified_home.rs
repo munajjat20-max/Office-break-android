@@ -52,6 +52,32 @@ pub enum AppThemeChoice {
     Dark,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+pub enum PhoneScalePreset {
+    #[default]
+    Auto,
+    Compact,
+    Larger,
+}
+
+impl PhoneScalePreset {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Compact => "Compact",
+            Self::Larger => "Larger",
+        }
+    }
+
+    pub fn target_dims(self) -> (f32, f32) {
+        match self {
+            Self::Auto => (780.0, 620.0),
+            Self::Compact => (880.0, 700.0),
+            Self::Larger => (680.0, 540.0),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HomeSection {
     MyDocuments,
@@ -107,6 +133,8 @@ pub struct SuiteOptions {
     pub reduce_motion: bool,
     #[serde(default)]
     pub silica_tier: SilicaTier,
+    #[serde(default)]
+    pub phone_scale: PhoneScalePreset,
 }
 
 impl Default for SuiteOptions {
@@ -124,6 +152,7 @@ impl Default for SuiteOptions {
             modal_dim_backdrop: false,
             reduce_motion: false,
             silica_tier: SilicaTier::Frost,
+            phone_scale: PhoneScalePreset::Auto,
         }
     }
 }
@@ -261,6 +290,7 @@ pub struct UnifiedHomeState {
     pub menu_target_id: Option<String>,
     pub share_target: Option<LibraryDoc>,
     pub status_banner: Option<String>,
+    pub sidebar_open_compact: bool,
     pub data_dir: PathBuf,
 }
 
@@ -305,6 +335,7 @@ impl UnifiedHomeState {
             menu_target_id: None,
             share_target: None,
             status_banner: None,
+            sidebar_open_compact: false,
             data_dir,
         }
     }
@@ -637,10 +668,196 @@ impl UnifiedHomeState {
         changed
     }
 
+    fn render_sidebar_contents(
+        &mut self,
+        side: &mut Ui,
+        is_phone: bool,
+        text_main: Color32,
+        text_dim: Color32,
+        accent_blue: Color32,
+        tier: SilicaTier,
+    ) {
+        side.horizontal(|hdr| {
+            if hdr
+                .add(
+                    egui::Button::new(RichText::new("⚙").size(16.0).color(text_dim))
+                        .frame(false)
+                        .min_size(vec2(26.0, 26.0)),
+                )
+                .on_hover_text("Settings")
+                .clicked()
+            {
+                self.show_settings_modal = true;
+                if is_phone {
+                    self.sidebar_open_compact = false;
+                }
+            }
+            hdr.label(RichText::new("Office Break").size(17.0).strong().color(text_main));
+            egui::Frame::new()
+                .fill(Color32::from_rgb(30, 41, 59))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(7, 2))
+                .show(hdr, |pill| {
+                    pill.label(RichText::new("v3.6.3").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                });
+            if is_phone {
+                hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                    if rt
+                        .add(
+                            egui::Button::new(RichText::new("×").size(18.0).color(text_dim))
+                                .frame(false)
+                                .min_size(vec2(26.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        self.sidebar_open_compact = false;
+                    }
+                });
+            }
+        });
+        side.add_space(10.0);
+
+        ScrollArea::vertical()
+            .id_salt("home_sidebar_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(side, |s| {
+                let create_btn = egui::Button::new(
+                    RichText::new("+  Create").size(14.0).strong().color(Color32::WHITE),
+                )
+                .fill(accent_blue)
+                .min_size(vec2(s.available_width(), 38.0))
+                .corner_radius(CornerRadius::same(10));
+                let create_resp = s.add(create_btn);
+                molten_silica::paint_specular_top_rim(s, create_resp.rect, 10.0, tier.is_solid(), self.options.reduce_motion);
+                molten_silica::paint_button_press_feedback(s, &create_resp, 10, tier, self.options.reduce_motion);
+                if create_resp.clicked() {
+                    self.show_create_modal = true;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+                s.add_space(14.0);
+
+                if Self::sidebar_row(
+                    s,
+                    "My documents",
+                    None,
+                    Some(self.docs.len()),
+                    self.section == HomeSection::MyDocuments && self.module_filter.is_none() && self.tag_filter.is_none(),
+                ) {
+                    self.section = HomeSection::MyDocuments;
+                    self.module_filter = None;
+                    self.tag_filter = None;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+                if Self::sidebar_row(s, "Recent documents", None, None, self.section == HomeSection::Recent) {
+                    self.section = HomeSection::Recent;
+                    self.module_filter = None;
+                    self.tag_filter = None;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+                let fav_count = self.docs.iter().filter(|d| d.pinned).count();
+                if Self::sidebar_row(s, "Favorites (Pinned)", None, Some(fav_count), self.section == HomeSection::Favorites) {
+                    self.section = HomeSection::Favorites;
+                    self.module_filter = None;
+                    self.tag_filter = None;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+                if Self::sidebar_row(s, "Recover unsaved", None, None, self.section == HomeSection::Recover) {
+                    self.section = HomeSection::Recover;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+
+                s.add_space(16.0);
+                s.label(RichText::new("SUITE MODULES").size(11.0).strong().color(text_dim));
+                s.add_space(6.0);
+                for (kind, sub_label) in [
+                    (SuiteKind::DocBreak, "Doc Break"),
+                    (SuiteKind::EclipseBreak, "Eclipse Break"),
+                    (SuiteKind::SlideBreak, "Slide Break"),
+                ] {
+                    let cnt = self.docs.iter().filter(|d| d.kind == kind).count();
+                    let active = self.section == HomeSection::MyDocuments && self.module_filter == Some(kind);
+                    if Self::sidebar_row(s, sub_label, Some(kind.badge()), Some(cnt), active) {
+                        self.section = HomeSection::MyDocuments;
+                        self.module_filter = Some(kind);
+                        self.tag_filter = None;
+                        if is_phone {
+                            self.sidebar_open_compact = false;
+                        }
+                    }
+                }
+
+                s.add_space(16.0);
+                s.label(RichText::new("TAGS").size(11.0).strong().color(text_dim));
+                s.add_space(6.0);
+                for (tag, dot_col) in ALL_TAGS {
+                    let cnt = self.docs.iter().filter(|d| d.tag == *tag).count();
+                    let active = self.section == HomeSection::MyDocuments && self.tag_filter.as_deref() == Some(*tag);
+                    if Self::sidebar_row(s, tag, Some(("•", *dot_col)), Some(cnt), active) {
+                        self.section = HomeSection::MyDocuments;
+                        self.tag_filter = Some((*tag).to_string());
+                        self.module_filter = None;
+                        if is_phone {
+                            self.sidebar_open_compact = false;
+                        }
+                    }
+                }
+
+                s.add_space(16.0);
+                s.separator();
+                s.add_space(8.0);
+                if Self::sidebar_row(s, "Export & Print (PDF...)", None, None, self.section == HomeSection::ExportPrint) {
+                    self.section = HomeSection::ExportPrint;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+                if Self::sidebar_row(s, "Info & Protect", None, None, self.section == HomeSection::Info) {
+                    self.section = HomeSection::Info;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+                if Self::sidebar_row(s, "Settings", None, None, self.show_settings_modal) {
+                    self.show_settings_modal = true;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+                if Self::sidebar_row(s, "Licenses & Notice", None, None, self.section == HomeSection::About) {
+                    self.section = HomeSection::About;
+                    if is_phone {
+                        self.sidebar_open_compact = false;
+                    }
+                }
+            });
+    }
+
     pub fn ui(&mut self, ui: &mut Ui) -> HomeAction {
         let mut action = HomeAction::None;
         let prev_visuals = ui.style().visuals.clone();
         Self::apply_dark_hub_visuals(ui);
+
+        let screen_rect = ui.ctx().content_rect();
+        let screen_w = screen_rect.width().max(300.0);
+        let screen_h = screen_rect.height().max(300.0);
+        let zoom = ui.ctx().zoom_factor().max(0.1);
+        let native_min = (screen_w * zoom).min(screen_h * zoom);
+        // Phone detection (portrait & landscape) via Android sw600dp rule; tablets stay 100% untouched.
+        let is_phone = native_min < 600.0;
+        let is_narrow = screen_w < 680.0;
+        let max_modal_w = (screen_w - 24.0).max(260.0);
+        let max_modal_h = (screen_h - 84.0).max(240.0);
+        let panel_top = ui.available_rect_before_wrap().top();
 
         let tier = self.effective_silica_tier();
         let pal = SilicaPalette::from_tier(tier);
@@ -652,136 +869,25 @@ impl UnifiedHomeState {
         let text_dim = pal.text_dim;
         let accent_blue = pal.accent_blue;
 
-        // Left Sidebar
-        egui::Panel::left("ob_home_sidebar")
-            .exact_size(236.0)
-            .resizable(false)
-            .frame(
-                egui::Frame::NONE
-                    .fill(bg_sidebar)
-                    .stroke(Stroke::new(1.0, border_col))
-                    .inner_margin(Margin::same(14)),
-            )
-            .show(ui, |side| {
-                side.horizontal(|hdr| {
-                    if hdr
-                        .add(
-                            egui::Button::new(RichText::new("⚙").size(16.0).color(text_dim))
-                                .frame(false)
-                                .min_size(vec2(26.0, 26.0)),
-                        )
-                        .on_hover_text("Settings")
-                        .clicked()
-                    {
-                        self.show_settings_modal = true;
-                    }
-                    hdr.label(RichText::new("Office Break").size(17.0).strong().color(text_main));
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(30, 41, 59))
-                        .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(7, 2))
-                        .show(hdr, |pill| {
-                            pill.label(RichText::new("v3.6.2").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
-                        });
+        // Docked Left Sidebar on Tablet ONLY (!is_phone)
+        if !is_phone {
+            egui::Panel::left("ob_home_sidebar")
+                .exact_size(236.0)
+                .resizable(false)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(bg_sidebar)
+                        .stroke(Stroke::new(1.0, border_col))
+                        .inner_margin(Margin::same(14)),
+                )
+                .show(ui, |side| {
+                    self.render_sidebar_contents(side, false, text_main, text_dim, accent_blue, tier);
                 });
-                side.add_space(10.0);
-
-                ScrollArea::vertical()
-                    .id_salt("home_sidebar_scroll")
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(side, |s| {
-
-                    let create_btn = egui::Button::new(
-                        RichText::new("+  Create").size(14.0).strong().color(Color32::WHITE),
-                    )
-                    .fill(accent_blue)
-                    .min_size(vec2(s.available_width(), 38.0))
-                    .corner_radius(CornerRadius::same(10));
-                    let create_resp = s.add(create_btn);
-                    molten_silica::paint_specular_top_rim(s, create_resp.rect, 10.0, tier.is_solid(), self.options.reduce_motion);
-                    molten_silica::paint_button_press_feedback(s, &create_resp, 10, tier, self.options.reduce_motion);
-                    if create_resp.clicked() {
-                        self.show_create_modal = true;
-                    }
-                    s.add_space(14.0);
-
-                    if Self::sidebar_row(
-                        s,
-                        "My documents",
-                        None,
-                        Some(self.docs.len()),
-                        self.section == HomeSection::MyDocuments && self.module_filter.is_none() && self.tag_filter.is_none(),
-                    ) {
-                        self.section = HomeSection::MyDocuments;
-                        self.module_filter = None;
-                        self.tag_filter = None;
-                    }
-                    if Self::sidebar_row(s, "Recent documents", None, None, self.section == HomeSection::Recent) {
-                        self.section = HomeSection::Recent;
-                        self.module_filter = None;
-                        self.tag_filter = None;
-                    }
-                    let fav_count = self.docs.iter().filter(|d| d.pinned).count();
-                    if Self::sidebar_row(s, "Favorites (Pinned)", None, Some(fav_count), self.section == HomeSection::Favorites) {
-                        self.section = HomeSection::Favorites;
-                        self.module_filter = None;
-                        self.tag_filter = None;
-                    }
-                    if Self::sidebar_row(s, "Recover unsaved", None, None, self.section == HomeSection::Recover) {
-                        self.section = HomeSection::Recover;
-                    }
-
-                    s.add_space(16.0);
-                    s.label(RichText::new("SUITE MODULES").size(11.0).strong().color(text_dim));
-                    s.add_space(6.0);
-                    for (kind, sub_label) in [
-                        (SuiteKind::DocBreak, "Doc Break"),
-                        (SuiteKind::EclipseBreak, "Eclipse Break"),
-                        (SuiteKind::SlideBreak, "Slide Break"),
-                    ] {
-                        let cnt = self.docs.iter().filter(|d| d.kind == kind).count();
-                        let active = self.section == HomeSection::MyDocuments && self.module_filter == Some(kind);
-                        if Self::sidebar_row(s, sub_label, Some(kind.badge()), Some(cnt), active) {
-                            self.section = HomeSection::MyDocuments;
-                            self.module_filter = Some(kind);
-                            self.tag_filter = None;
-                        }
-                    }
-
-                    s.add_space(16.0);
-                    s.label(RichText::new("TAGS").size(11.0).strong().color(text_dim));
-                    s.add_space(6.0);
-                    for (tag, dot_col) in ALL_TAGS {
-                        let cnt = self.docs.iter().filter(|d| d.tag == *tag).count();
-                        let active = self.section == HomeSection::MyDocuments && self.tag_filter.as_deref() == Some(*tag);
-                        if Self::sidebar_row(s, tag, Some(("•", *dot_col)), Some(cnt), active) {
-                            self.section = HomeSection::MyDocuments;
-                            self.tag_filter = Some((*tag).to_string());
-                            self.module_filter = None;
-                        }
-                    }
-
-                    s.add_space(16.0);
-                    s.separator();
-                    s.add_space(8.0);
-                    if Self::sidebar_row(s, "Export & Print (PDF...)", None, None, self.section == HomeSection::ExportPrint) {
-                        self.section = HomeSection::ExportPrint;
-                    }
-                    if Self::sidebar_row(s, "Info & Protect", None, None, self.section == HomeSection::Info) {
-                        self.section = HomeSection::Info;
-                    }
-                    if Self::sidebar_row(s, "Settings", None, None, self.show_settings_modal) {
-                        self.show_settings_modal = true;
-                    }
-                    if Self::sidebar_row(s, "Licenses & Notice", None, None, self.section == HomeSection::About) {
-                        self.section = HomeSection::About;
-                    }
-                });
-            });
+        }
 
         // Main Workspace CentralPanel
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(bg_main).inner_margin(Margin::same(20)))
+            .frame(egui::Frame::NONE.fill(bg_main).inner_margin(Margin::same(if is_phone { 12 } else { 20 })))
             .show(ui, |main| {
                 ScrollArea::vertical().id_salt("home_main_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(main, |ui| {
                     if let Some(msg) = self.status_banner.clone() {
@@ -791,7 +897,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(8))
                             .inner_margin(Margin::symmetric(12, 8))
                             .show(ui, |b| {
-                                b.horizontal(|h| {
+                                b.horizontal_wrapped(|h| {
                                     h.label(RichText::new(msg).color(text_main));
                                     if h.small_button("Dismiss").clicked() {
                                         self.status_banner = None;
@@ -803,7 +909,7 @@ impl UnifiedHomeState {
 
                     match self.section {
                         HomeSection::MyDocuments | HomeSection::Recent | HomeSection::Favorites => {
-                            action = self.render_documents_and_templates(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                            action = self.render_documents_and_templates(ui, is_phone, is_narrow, bg_card, border_col, text_main, text_dim, accent_blue);
                         }
                         HomeSection::ExportPrint => {
                             action = self.render_export_print(ui, bg_card, border_col, text_main, text_dim, accent_blue);
@@ -821,6 +927,40 @@ impl UnifiedHomeState {
                 });
             });
 
+        // Collapsible Overlay Sidebar Drawer on Phone (both portrait & landscape)
+        if is_phone && self.sidebar_open_compact {
+            let drawer_w = (screen_w * 0.78).clamp(240.0, 292.0);
+            let drawer_h = (screen_h - panel_top).max(200.0);
+
+            // Tap-outside translucent scrim to close drawer
+            egui::Area::new(egui::Id::unique("ob_phone_drawer_scrim"))
+                .order(egui::Order::Middle)
+                .fixed_pos(egui::pos2(0.0, panel_top))
+                .show(ui.ctx(), |scrim_ui| {
+                    let rect = egui::Rect::from_min_size(egui::pos2(0.0, panel_top), vec2(screen_w, drawer_h));
+                    scrim_ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(128));
+                    let resp = scrim_ui.allocate_rect(rect, egui::Sense::click());
+                    if resp.clicked() {
+                        self.sidebar_open_compact = false;
+                    }
+                });
+
+            egui::Area::new(egui::Id::unique("ob_phone_sidebar_drawer"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(0.0, panel_top))
+                .show(ui.ctx(), |area_ui| {
+                    Self::apply_dark_hub_visuals(area_ui);
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(12, 18, 34, 245))
+                        .stroke(Stroke::new(1.0, border_col))
+                        .inner_margin(Margin::same(14))
+                        .show(area_ui, |side| {
+                            side.set_min_size(vec2(drawer_w - 28.0, drawer_h - 28.0));
+                            side.set_max_size(vec2(drawer_w - 28.0, drawer_h - 28.0));
+                            self.render_sidebar_contents(side, true, text_main, text_dim, accent_blue, tier);
+                        });
+                });
+        }
 
         let any_modal_open = !self.options.accepted_terms_v1 || self.has_open_modal();
         molten_silica::render_modal_blocker(ui.ctx(), any_modal_open, self.options.modal_dim_backdrop, tier, self.options.reduce_motion);
@@ -828,24 +968,28 @@ impl UnifiedHomeState {
         // First-run Terms & Conditions and Open-Source Licenses Agreement (shown once)
         if !self.options.accepted_terms_v1 || self.show_terms_review {
             let is_first_run = !self.options.accepted_terms_v1;
+            let mw = 560.0_f32.min(max_modal_w);
+            let mh = 500.0_f32.min(max_modal_h);
             egui::Window::new("Terms & Open-Source Licenses")
                 .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .frame(self.dark_modal_frame())
-                .fixed_size(vec2(560.0, 500.0))
+                .fixed_size(vec2(mw, mh))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
                     if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                     w.horizontal(|hdr| {
-                        hdr.label(
-                            RichText::new("Terms & Conditions and Open-Source Licenses")
-                                .size(17.5)
-                                .strong()
-                                .color(text_main),
-                        );
+                        hdr.allocate_ui(vec2((mw - 68.0).max(160.0), 28.0), |t| {
+                            t.label(
+                                RichText::new("Terms & Conditions and Open-Source Licenses")
+                                    .size(if is_narrow { 15.0 } else { 17.5 })
+                                    .strong()
+                                    .color(text_main),
+                            );
+                        });
                         if !is_first_run {
                             hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                 if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(text_dim)).frame(false)).clicked() {
@@ -864,7 +1008,7 @@ impl UnifiedHomeState {
                     w.separator();
                     w.add_space(8.0);
 
-                    ScrollArea::vertical().id_salt("ob_terms_scroll").max_height(330.0).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |s| {
+                    ScrollArea::vertical().id_salt("ob_terms_scroll").max_height((mh - 178.0).max(100.0)).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |s| {
                         let sections: &[(&str, &str)] = &[
                             (
                                 "1. Acceptance of Terms",
@@ -914,7 +1058,7 @@ impl UnifiedHomeState {
                         if is_first_run {
                             if bh
                                 .add(
-                                    egui::Button::new(RichText::new("Decline & Exit").size(13.0).color(Color32::from_rgb(248, 113, 113)))
+                                    egui::Button::new(RichText::new("Decline & Exit").size(12.5).color(Color32::from_rgb(248, 113, 113)))
                                         .fill(Color32::from_rgb(30, 20, 30))
                                         .stroke(Stroke::new(1.0, Color32::from_rgb(127, 29, 29)))
                                         .corner_radius(CornerRadius::same(8)),
@@ -928,10 +1072,10 @@ impl UnifiedHomeState {
                             let label = if is_first_run { "I Agree & Continue" } else { "Close" };
                             if rt
                                 .add(
-                                    egui::Button::new(RichText::new(label).size(13.5).strong().color(Color32::WHITE))
+                                    egui::Button::new(RichText::new(label).size(13.0).strong().color(Color32::WHITE))
                                         .fill(accent_blue)
                                         .corner_radius(CornerRadius::same(8))
-                                        .min_size(vec2(160.0, 34.0)),
+                                        .min_size(vec2(if is_narrow { 132.0 } else { 160.0 }, 34.0)),
                                 )
                                 .clicked()
                             {
@@ -946,8 +1090,7 @@ impl UnifiedHomeState {
                 });
         }
 
-
-        // Share & Print Modal (matches 148181.jpg)
+        // Share & Print Modal
         if let Some(share_doc) = self.share_target.clone() {
             let mut keep_open = true;
             let (badge_txt, badge_col) = share_doc.kind.badge();
@@ -956,6 +1099,9 @@ impl UnifiedHomeState {
                 SuiteKind::EclipseBreak => ("Eclipse Break Workbook (.xlsx)", "Save editable Eclipse Break file to storage"),
                 SuiteKind::SlideBreak => ("Slide Break Presentation (.pptx)", "Save editable Slide Break file to storage"),
             };
+            let mw = 420.0_f32.min(max_modal_w);
+            let card_w = (mw - 34.0).max(210.0);
+            let txt_w = (card_w - 86.0).max(110.0);
 
             egui::Window::new("Share & Print")
                 .order(egui::Order::Foreground)
@@ -963,14 +1109,15 @@ impl UnifiedHomeState {
                 .collapsible(false)
                 .resizable(false)
                 .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_share", true))
-                .min_width(420.0)
-                .max_width(420.0)
+                .min_width(mw)
+                .max_width(mw)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
                     if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                     w.horizontal(|hdr| {
                         hdr.vertical(|vh| {
+                            vh.set_max_width((mw - 68.0).max(160.0));
                             vh.label(RichText::new("Share & Print").size(18.0).strong().color(text_main));
                             vh.label(RichText::new(&share_doc.name).size(12.5).color(text_dim));
                         });
@@ -982,95 +1129,100 @@ impl UnifiedHomeState {
                     });
                     w.add_space(8.0);
                     w.separator();
-                    w.add_space(12.0);
-
-                    // Card 1: Native editable format via SAF
-                    let c1 = egui::Frame::new()
-                        .fill(bg_card)
-                        .stroke(Stroke::new(1.0, border_col))
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::symmetric(14, 12))
-                        .show(w, |c| {
-                            c.set_width(386.0);
-                            c.horizontal(|h| {
-                                Self::paint_square_badge(h, badge_col, badge_txt, 16.0);
-                                h.add_space(10.0);
-                                h.vertical(|v| {
-                                    v.label(RichText::new(native_title).strong().size(14.5).color(text_main));
-                                    v.label(RichText::new(native_sub).size(12.0).color(text_dim));
-                                });
-                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                    rt.label(RichText::new(">").size(16.0).color(text_dim));
-                                });
-                            });
-                        })
-                        .response
-                        .interact(egui::Sense::click());
-                    if c1.clicked() {
-                        let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
-                        action = HomeAction::ShareNativeDoc { doc: share_doc.clone(), bytes };
-                        keep_open = false;
-                    }
-
                     w.add_space(10.0);
 
-                    // Card 2: PDF Document (.pdf) via SAF
-                    let c2 = egui::Frame::new()
-                        .fill(bg_card)
-                        .stroke(Stroke::new(1.0, border_col))
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::symmetric(14, 12))
-                        .show(w, |c| {
-                            c.set_width(386.0);
-                            c.horizontal(|h| {
-                                Self::paint_square_badge(h, Color32::from_rgb(220, 38, 38), "PDF", 12.5);
-                                h.add_space(10.0);
-                                h.vertical(|v| {
-                                    v.label(RichText::new("PDF Document (.pdf)").strong().size(14.5).color(text_main));
-                                    v.label(RichText::new("Convert and save as a universal read-only PDF").size(12.0).color(text_dim));
+                    ScrollArea::vertical().id_salt("ob_share_scroll").max_height((max_modal_h - 90.0).max(140.0)).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |sw| {
+                        // Card 1: Native editable format via SAF
+                        let c1 = egui::Frame::new()
+                            .fill(bg_card)
+                            .stroke(Stroke::new(1.0, border_col))
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::symmetric(12, 10))
+                            .show(sw, |c| {
+                                c.set_width(card_w);
+                                c.horizontal(|h| {
+                                    Self::paint_square_badge(h, badge_col, badge_txt, 16.0);
+                                    h.add_space(10.0);
+                                    h.vertical(|v| {
+                                        v.set_max_width(txt_w);
+                                        v.label(RichText::new(native_title).strong().size(14.0).color(text_main));
+                                        v.label(RichText::new(native_sub).size(11.5).color(text_dim));
+                                    });
+                                    h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                        rt.label(RichText::new(">").size(16.0).color(text_dim));
+                                    });
                                 });
-                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                    rt.label(RichText::new(">").size(16.0).color(text_dim));
-                                });
-                            });
-                        })
-                        .response
-                        .interact(egui::Sense::click());
-                    if c2.clicked() {
-                        let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
-                        action = HomeAction::ShareLibraryDocAsPdf { doc: share_doc.clone(), bytes };
-                        keep_open = false;
-                    }
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        if c1.clicked() {
+                            let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
+                            action = HomeAction::ShareNativeDoc { doc: share_doc.clone(), bytes };
+                            keep_open = false;
+                        }
 
-                    w.add_space(10.0);
+                        sw.add_space(10.0);
 
-                    // Card 3: Print / Print Preview
-                    let c3 = egui::Frame::new()
-                        .fill(bg_card)
-                        .stroke(Stroke::new(1.0, border_col))
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::symmetric(14, 12))
-                        .show(w, |c| {
-                            c.set_width(386.0);
-                            c.horizontal(|h| {
-                                Self::paint_printer_badge(h);
-                                h.add_space(10.0);
-                                h.vertical(|v| {
-                                    v.label(RichText::new("Print / Print Preview").strong().size(14.5).color(text_main));
-                                    v.label(RichText::new("Configure page setup, scaling, copies, and print").size(12.0).color(text_dim));
+                        // Card 2: PDF Document (.pdf) via SAF
+                        let c2 = egui::Frame::new()
+                            .fill(bg_card)
+                            .stroke(Stroke::new(1.0, border_col))
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::symmetric(12, 10))
+                            .show(sw, |c| {
+                                c.set_width(card_w);
+                                c.horizontal(|h| {
+                                    Self::paint_square_badge(h, Color32::from_rgb(220, 38, 38), "PDF", 12.5);
+                                    h.add_space(10.0);
+                                    h.vertical(|v| {
+                                        v.set_max_width(txt_w);
+                                        v.label(RichText::new("PDF Document (.pdf)").strong().size(14.0).color(text_main));
+                                        v.label(RichText::new("Convert and save as a universal read-only PDF").size(11.5).color(text_dim));
+                                    });
+                                    h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                        rt.label(RichText::new(">").size(16.0).color(text_dim));
+                                    });
                                 });
-                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                    rt.label(RichText::new(">").size(16.0).color(text_dim));
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        if c2.clicked() {
+                            let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
+                            action = HomeAction::ShareLibraryDocAsPdf { doc: share_doc.clone(), bytes };
+                            keep_open = false;
+                        }
+
+                        sw.add_space(10.0);
+
+                        // Card 3: Print / Print Preview
+                        let c3 = egui::Frame::new()
+                            .fill(bg_card)
+                            .stroke(Stroke::new(1.0, border_col))
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::symmetric(12, 10))
+                            .show(sw, |c| {
+                                c.set_width(card_w);
+                                c.horizontal(|h| {
+                                    Self::paint_printer_badge(h);
+                                    h.add_space(10.0);
+                                    h.vertical(|v| {
+                                        v.set_max_width(txt_w);
+                                        v.label(RichText::new("Print / Print Preview").strong().size(14.0).color(text_main));
+                                        v.label(RichText::new("Configure page setup, scaling, copies, and print").size(11.5).color(text_dim));
+                                    });
+                                    h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                        rt.label(RichText::new(">").size(16.0).color(text_dim));
+                                    });
                                 });
-                            });
-                        })
-                        .response
-                        .interact(egui::Sense::click());
-                    if c3.clicked() {
-                        let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
-                        action = HomeAction::PrintLibraryDoc { doc: share_doc.clone(), bytes };
-                        keep_open = false;
-                    }
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        if c3.clicked() {
+                            let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
+                            action = HomeAction::PrintLibraryDoc { doc: share_doc.clone(), bytes };
+                            keep_open = false;
+                        }
+                    });
                 });
 
             if !keep_open {
@@ -1078,16 +1230,21 @@ impl UnifiedHomeState {
             }
         }
 
-        // Centered `+ Create` Modal (matches 313240.jpg)
+        // Centered `+ Create` Modal
         if self.show_create_modal {
             let mut open = true;
+            let mw = 540.0_f32.min(max_modal_w);
+            let mh = 500.0_f32.min(max_modal_h);
+            let quick_card_w = if is_narrow { ((mw - 62.0) * 0.5).max(118.0) } else { 226.0 };
+            let tpl_cols: usize = if mw < 340.0 { 1 } else { 2 };
+            let tpl_card_w = if tpl_cols == 1 { (mw - 44.0).max(180.0) } else if is_narrow { ((mw - 58.0) * 0.5).max(120.0) } else { 232.0 };
             egui::Window::new("Create")
                 .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_create", true))
-                .fixed_size(vec2(540.0, 500.0))
+                .fixed_size(vec2(mw, mh))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
@@ -1103,73 +1260,74 @@ impl UnifiedHomeState {
                     w.add_space(8.0);
                     w.separator();
                     w.add_space(10.0);
-                    let quick_rows: &[&[(&str, Color32, &str, &str, Option<SuiteKind>)]] = &[
-                        &[
-                            ("W", Color32::from_rgb(59, 130, 246), "New doc", "Doc Break", Some(SuiteKind::DocBreak)),
-                            ("X", Color32::from_rgb(16, 185, 129), "New sheet", "Eclipse Break", Some(SuiteKind::EclipseBreak)),
-                        ],
-                        &[
-                            ("P", Color32::from_rgb(249, 115, 22), "New slide", "Slide Break", Some(SuiteKind::SlideBreak)),
-                            ("+", Color32::from_rgb(100, 116, 139), "Import file", "Open from storage", None),
-                        ],
-                    ];
-                    for (r_idx, row_items) in quick_rows.iter().enumerate() {
-                        if r_idx > 0 {
-                            w.add_space(10.0);
-                        }
-                        w.horizontal(|row| {
-                            for (c_idx, (badge, col, title, sub, kind_opt)) in row_items.iter().enumerate() {
-                                if c_idx > 0 {
-                                    row.add_space(12.0);
-                                }
-                                let resp = egui::Frame::new()
-                                    .fill(bg_card)
-                                    .stroke(Stroke::new(1.0, border_col))
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::same(12))
-                                    .show(row, |c| {
-                                        c.set_min_size(vec2(226.0, 42.0));
-                                        c.set_max_width(226.0);
-                                        c.horizontal_centered(|h| {
-                                            egui::Frame::new()
-                                                .fill(*col)
-                                                .corner_radius(CornerRadius::same(8))
-                                                .inner_margin(Margin::symmetric(10, 8))
-                                                .show(h, |b| {
-                                                    b.set_min_width(14.0);
-                                                    b.label(RichText::new(*badge).strong().size(15.0).color(Color32::WHITE));
-                                                });
-                                            h.add_space(8.0);
-                                            h.vertical(|v| {
-                                                v.label(RichText::new(*title).strong().size(14.0).color(text_main));
-                                                v.label(RichText::new(*sub).size(11.5).color(text_dim));
-                                            });
-                                        });
-                                    })
-                                    .response
-                                    .interact(egui::Sense::click());
-                                if resp.clicked() {
-                                    if let Some(kind) = kind_opt {
-                                        action = HomeAction::LaunchTemplate {
-                                            kind: *kind,
-                                            param: if *kind == SuiteKind::SlideBreak { "" } else { "blank" },
-                                            is_theme: false,
-                                            title: format!("Document.{}", kind.ext()),
-                                        };
-                                    } else {
-                                        action = HomeAction::ImportFromSaf;
-                                    }
-                                    self.show_create_modal = false;
-                                }
-                            }
-                        });
-                    }
 
-                    w.add_space(16.0);
-                    w.label(RichText::new("TEMPLATES & THEMES (DOC BREAK · ECLIPSE BREAK · SLIDE BREAK)").size(11.0).strong().color(text_dim));
-                    w.add_space(8.0);
-                    ScrollArea::vertical().id_salt("create_modal_templates").max_height(280.0).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |sc| {
-                        egui::Grid::new("create_tpl_grid").num_columns(2).spacing(vec2(12.0, 10.0)).show(sc, |g| {
+                    ScrollArea::vertical().id_salt("create_modal_all").max_height((mh - 64.0).max(140.0)).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |sc| {
+                        let quick_rows: &[&[(&str, Color32, &str, &str, Option<SuiteKind>)]] = &[
+                            &[
+                                ("W", Color32::from_rgb(59, 130, 246), "New doc", "Doc Break", Some(SuiteKind::DocBreak)),
+                                ("X", Color32::from_rgb(16, 185, 129), "New sheet", "Eclipse Break", Some(SuiteKind::EclipseBreak)),
+                            ],
+                            &[
+                                ("P", Color32::from_rgb(249, 115, 22), "New slide", "Slide Break", Some(SuiteKind::SlideBreak)),
+                                ("+", Color32::from_rgb(100, 116, 139), "Import file", "Open from storage", None),
+                            ],
+                        ];
+                        for (r_idx, row_items) in quick_rows.iter().enumerate() {
+                            if r_idx > 0 {
+                                sc.add_space(8.0);
+                            }
+                            sc.horizontal(|row| {
+                                for (c_idx, (badge, col, title, sub, kind_opt)) in row_items.iter().enumerate() {
+                                    if c_idx > 0 {
+                                        row.add_space(8.0);
+                                    }
+                                    let resp = egui::Frame::new()
+                                        .fill(bg_card)
+                                        .stroke(Stroke::new(1.0, border_col))
+                                        .corner_radius(CornerRadius::same(10))
+                                        .inner_margin(Margin::same(if is_narrow { 8 } else { 12 }))
+                                        .show(row, |c| {
+                                            c.set_min_size(vec2(quick_card_w, 42.0));
+                                            c.set_max_width(quick_card_w);
+                                            c.horizontal_centered(|h| {
+                                                egui::Frame::new()
+                                                    .fill(*col)
+                                                    .corner_radius(CornerRadius::same(8))
+                                                    .inner_margin(Margin::symmetric(8, 6))
+                                                    .show(h, |b| {
+                                                        b.set_min_width(14.0);
+                                                        b.label(RichText::new(*badge).strong().size(14.0).color(Color32::WHITE));
+                                                    });
+                                                h.add_space(6.0);
+                                                h.vertical(|v| {
+                                                    v.label(RichText::new(*title).strong().size(if is_narrow { 12.5 } else { 14.0 }).color(text_main));
+                                                    v.label(RichText::new(*sub).size(if is_narrow { 10.5 } else { 11.5 }).color(text_dim));
+                                                });
+                                            });
+                                        })
+                                        .response
+                                        .interact(egui::Sense::click());
+                                    if resp.clicked() {
+                                        if let Some(kind) = kind_opt {
+                                            action = HomeAction::LaunchTemplate {
+                                                kind: *kind,
+                                                param: if *kind == SuiteKind::SlideBreak { "" } else { "blank" },
+                                                is_theme: false,
+                                                title: format!("Document.{}", kind.ext()),
+                                            };
+                                        } else {
+                                            action = HomeAction::ImportFromSaf;
+                                        }
+                                        self.show_create_modal = false;
+                                    }
+                                }
+                            });
+                        }
+
+                        sc.add_space(14.0);
+                        sc.label(RichText::new("TEMPLATES & THEMES (DOC BREAK · ECLIPSE BREAK · SLIDE BREAK)").size(10.5).strong().color(text_dim));
+                        sc.add_space(8.0);
+                        egui::Grid::new("create_tpl_grid").num_columns(tpl_cols).spacing(vec2(10.0, 10.0)).show(sc, |g| {
                             for (idx, tpl) in ALL_TEMPLATES.iter().enumerate() {
                                 let (badge, badge_col) = tpl.kind.badge();
                                 let resp = egui::Frame::new()
@@ -1178,9 +1336,9 @@ impl UnifiedHomeState {
                                     .corner_radius(CornerRadius::same(10))
                                     .inner_margin(Margin::same(10))
                                     .show(g, |card| {
-                                        card.set_width(232.0);
+                                        card.set_width(tpl_card_w);
                                         card.vertical(|v| {
-                                            let (bar_rect, _) = v.allocate_exact_size(vec2(232.0, 3.0), egui::Sense::hover());
+                                            let (bar_rect, _) = v.allocate_exact_size(vec2(tpl_card_w, 3.0), egui::Sense::hover());
                                             v.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
                                             v.add_space(6.0);
                                             v.horizontal(|top| {
@@ -1191,8 +1349,8 @@ impl UnifiedHomeState {
                                                 });
                                             });
                                             v.add_space(4.0);
-                                            v.label(RichText::new(tpl.title).strong().size(13.0).color(text_main));
-                                            v.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
+                                            v.label(RichText::new(tpl.title).strong().size(12.5).color(text_main));
+                                            v.label(RichText::new(tpl.subtitle).size(10.5).color(text_dim));
                                         });
                                     })
                                     .response
@@ -1206,7 +1364,7 @@ impl UnifiedHomeState {
                                     };
                                     self.show_create_modal = false;
                                 }
-                                if idx % 2 == 1 {
+                                if tpl_cols == 1 || idx % 2 == 1 {
                                     g.end_row();
                                 }
                             }
@@ -1218,17 +1376,20 @@ impl UnifiedHomeState {
             }
         }
 
-        // Centered `Settings` Modal (matches 313239.jpg)
+        // Centered `Settings` Modal
         if self.show_settings_modal {
             let mut open = true;
             let mut dirty = false;
+            let mw = 560.0_f32.min(max_modal_w);
+            let mh = 500.0_f32.min(max_modal_h);
+            let label_max_w = (mw - 92.0).max(160.0);
             egui::Window::new("Settings")
                 .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_settings", true))
-                .fixed_size(vec2(560.0, 500.0))
+                .fixed_size(vec2(mw, mh))
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
@@ -1244,9 +1405,10 @@ impl UnifiedHomeState {
                     w.add_space(8.0);
                     w.separator();
                     w.add_space(10.0);
-                    ScrollArea::vertical().id_salt("settings_modal_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |s| {
+                    ScrollArea::vertical().id_salt("settings_modal_scroll").max_height((mh - 64.0).max(140.0)).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(w, |s| {
                         s.horizontal(|h| {
                             h.vertical(|v| {
+                                v.set_max_width(label_max_w);
                                 v.label(RichText::new("AutoSave Projects").strong().color(text_main));
                                 v.label(RichText::new("Automatically save recovery snapshots offline.").size(11.5).color(text_dim));
                             });
@@ -1260,14 +1422,12 @@ impl UnifiedHomeState {
                         s.separator();
                         s.add_space(10.0);
 
-                        s.horizontal(|h| {
-                            h.vertical(|v| {
-                                v.set_max_width(250.0);
-                                v.label(RichText::new("Molten Silica Quality").strong().color(text_main));
-                                v.label(RichText::new("Choose glass tier: Solid, Clear, Frost, or Lens.").size(11.5).color(text_dim));
-                            });
-                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                for t_choice in [SilicaTier::Lens, SilicaTier::Frost, SilicaTier::Clear, SilicaTier::Solid] {
+                        if is_narrow {
+                            s.label(RichText::new("Molten Silica Quality").strong().color(text_main));
+                            s.label(RichText::new("Choose glass tier: Solid, Clear, Frost, or Lens.").size(11.5).color(text_dim));
+                            s.add_space(6.0);
+                            s.horizontal_wrapped(|h| {
+                                for t_choice in [SilicaTier::Solid, SilicaTier::Clear, SilicaTier::Frost, SilicaTier::Lens] {
                                     let active_t = self.effective_silica_tier() == t_choice;
                                     let btn = egui::Button::new(
                                         RichText::new(t_choice.label())
@@ -1276,17 +1436,43 @@ impl UnifiedHomeState {
                                     )
                                     .fill(if active_t { accent_blue } else { Color32::from_rgb(24, 33, 56) })
                                     .corner_radius(CornerRadius::same(6));
-                                    if rt.add(btn).clicked() {
+                                    if h.add(btn).clicked() {
                                         self.options.silica_tier = t_choice;
                                         self.options.reduce_glass = t_choice.is_solid();
                                         dirty = true;
                                     }
                                 }
                             });
-                        });
+                        } else {
+                            s.horizontal(|h| {
+                                h.vertical(|v| {
+                                    v.set_max_width(250.0);
+                                    v.label(RichText::new("Molten Silica Quality").strong().color(text_main));
+                                    v.label(RichText::new("Choose glass tier: Solid, Clear, Frost, or Lens.").size(11.5).color(text_dim));
+                                });
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    for t_choice in [SilicaTier::Lens, SilicaTier::Frost, SilicaTier::Clear, SilicaTier::Solid] {
+                                        let active_t = self.effective_silica_tier() == t_choice;
+                                        let btn = egui::Button::new(
+                                            RichText::new(t_choice.label())
+                                                .size(11.5)
+                                                .color(if active_t { Color32::WHITE } else { text_dim }),
+                                        )
+                                        .fill(if active_t { accent_blue } else { Color32::from_rgb(24, 33, 56) })
+                                        .corner_radius(CornerRadius::same(6));
+                                        if rt.add(btn).clicked() {
+                                            self.options.silica_tier = t_choice;
+                                            self.options.reduce_glass = t_choice.is_solid();
+                                            dirty = true;
+                                        }
+                                    }
+                                });
+                            });
+                        }
                         s.add_space(10.0);
                         s.horizontal(|h| {
                             h.vertical(|v| {
+                                v.set_max_width(label_max_w);
                                 v.label(RichText::new("Reduce Motion").strong().color(text_main));
                                 v.label(RichText::new("Disable ambient orb drift, shimmer, and transition animations.").size(11.5).color(text_dim));
                             });
@@ -1299,6 +1485,7 @@ impl UnifiedHomeState {
                         s.add_space(10.0);
                         s.horizontal(|h| {
                             h.vertical(|v| {
+                                v.set_max_width(label_max_w);
                                 v.label(RichText::new("Dim Background Behind Dialogs").strong().color(text_main));
                                 v.label(RichText::new("Optional accessibility scrim when modals are open (off by default).").size(11.5).color(text_dim));
                             });
@@ -1309,6 +1496,52 @@ impl UnifiedHomeState {
                             });
                         });
                         s.add_space(10.0);
+                        if is_narrow {
+                            s.label(RichText::new("Phone Editor Scale").strong().color(text_main));
+                            s.label(RichText::new("Adjusts Doc/Eclipse/Slide Break scale on phones only (tablets stay at 100%).").size(11.5).color(text_dim));
+                            s.add_space(6.0);
+                            s.horizontal_wrapped(|h| {
+                                for preset in [PhoneScalePreset::Auto, PhoneScalePreset::Compact, PhoneScalePreset::Larger] {
+                                    let active_p = self.options.phone_scale == preset;
+                                    let btn = egui::Button::new(
+                                        RichText::new(preset.label())
+                                            .size(11.5)
+                                            .color(if active_p { Color32::WHITE } else { text_dim }),
+                                    )
+                                    .fill(if active_p { accent_blue } else { Color32::from_rgb(24, 33, 56) })
+                                    .corner_radius(CornerRadius::same(6));
+                                    if h.add(btn).clicked() {
+                                        self.options.phone_scale = preset;
+                                        dirty = true;
+                                    }
+                                }
+                            });
+                        } else {
+                            s.horizontal(|h| {
+                                h.vertical(|v| {
+                                    v.set_max_width(270.0);
+                                    v.label(RichText::new("Phone Editor Scale").strong().color(text_main));
+                                    v.label(RichText::new("Adjusts Doc/Eclipse/Slide Break scale on phones only (tablets stay at 100%).").size(11.5).color(text_dim));
+                                });
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    for preset in [PhoneScalePreset::Larger, PhoneScalePreset::Compact, PhoneScalePreset::Auto] {
+                                        let active_p = self.options.phone_scale == preset;
+                                        let btn = egui::Button::new(
+                                            RichText::new(preset.label())
+                                                .size(11.5)
+                                                .color(if active_p { Color32::WHITE } else { text_dim }),
+                                        )
+                                        .fill(if active_p { accent_blue } else { Color32::from_rgb(24, 33, 56) })
+                                        .corner_radius(CornerRadius::same(6));
+                                        if rt.add(btn).clicked() {
+                                            self.options.phone_scale = preset;
+                                            dirty = true;
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                        s.add_space(10.0);
                         s.separator();
                         s.add_space(10.0);
 
@@ -1317,40 +1550,59 @@ impl UnifiedHomeState {
                             ("Slide Break Theme", "Presentation editor appearance (System, Light, or Dark).", &mut self.options.slide_theme),
                             ("Eclipse Break Theme", "Spreadsheet editor appearance (System, Light, or Dark).", &mut self.options.sheet_theme),
                         ] {
-                            s.horizontal(|h| {
-                                h.vertical(|v| {
-                                    v.label(RichText::new(title).strong().color(text_main));
-                                    v.label(RichText::new(sub).size(11.5).color(text_dim));
+                            if is_narrow {
+                                s.label(RichText::new(title).strong().color(text_main));
+                                s.label(RichText::new(sub).size(11.5).color(text_dim));
+                                s.add_space(4.0);
+                                if Self::theme_selector(s, theme_ref) {
+                                    dirty = true;
+                                }
+                            } else {
+                                s.horizontal(|h| {
+                                    h.vertical(|v| {
+                                        v.set_max_width(290.0);
+                                        v.label(RichText::new(title).strong().color(text_main));
+                                        v.label(RichText::new(sub).size(11.5).color(text_dim));
+                                    });
+                                    h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                        if Self::theme_selector(rt, theme_ref) {
+                                            dirty = true;
+                                        }
+                                    });
                                 });
-                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                    if Self::theme_selector(rt, theme_ref) {
-                                        dirty = true;
-                                    }
-                                });
-                            });
+                            }
                             s.add_space(10.0);
                         }
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.2 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.3 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
 
                         s.add_space(12.0);
-                        s.horizontal(|fh| {
-                            fh.vertical(|fv| {
-                                fv.set_max_width(305.0);
-                                fv.label(RichText::new("Typography & Fonts").strong().color(text_main));
-                                fv.label(RichText::new("55 bundled open-source fonts (24 families) + custom user fonts.").size(11.5).color(text_dim));
+                        if is_narrow {
+                            s.label(RichText::new("Typography & Fonts").strong().color(text_main));
+                            s.label(RichText::new("55 bundled open-source fonts (24 families) + custom user fonts.").size(11.5).color(text_dim));
+                            s.add_space(6.0);
+                            if s.add(egui::Button::new(RichText::new("+ Add Font (.ttf/.otf)").size(12.0).color(Color32::WHITE)).fill(accent_blue).corner_radius(CornerRadius::same(8))).clicked() {
+                                android_saf_bridge::launch_font_picker();
+                            }
+                        } else {
+                            s.horizontal(|fh| {
+                                fh.vertical(|fv| {
+                                    fv.set_max_width(305.0);
+                                    fv.label(RichText::new("Typography & Fonts").strong().color(text_main));
+                                    fv.label(RichText::new("55 bundled open-source fonts (24 families) + custom user fonts.").size(11.5).color(text_dim));
+                                });
+                                fh.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    if rt.add(egui::Button::new(RichText::new("+ Add Font (.ttf/.otf)").size(12.0).color(Color32::WHITE)).fill(accent_blue).corner_radius(CornerRadius::same(8))).clicked() {
+                                        android_saf_bridge::launch_font_picker();
+                                    }
+                                });
                             });
-                            fh.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                if rt.add(egui::Button::new(RichText::new("+ Add Font (.ttf/.otf)").size(12.0).color(Color32::WHITE)).fill(accent_blue).corner_radius(CornerRadius::same(8))).clicked() {
-                                    android_saf_bridge::launch_font_picker();
-                                }
-                            });
-                        });
+                        }
                         let udir = android_saf_bridge::user_fonts_dir();
                         if let Ok(entries) = fs::read_dir(&udir) {
                             let mut names: Vec<String> = entries
@@ -1377,6 +1629,7 @@ impl UnifiedHomeState {
                         s.add_space(12.0);
                         s.horizontal(|h| {
                             h.vertical(|v| {
+                                v.set_max_width(label_max_w);
                                 v.label(RichText::new("Open-Source Attributions").strong().color(text_main));
                                 v.label(RichText::new("Dual MIT & Apache-2.0 licenses for WordCraft, GridCraft & DeckCraft.").size(11.5).color(text_dim));
                             });
@@ -1402,17 +1655,19 @@ impl UnifiedHomeState {
         if let Some(target_id) = self.menu_target_id.clone() {
             if let Some(doc_snapshot) = self.docs.iter().find(|d| d.id == target_id).cloned() {
                 let mut keep_open = true;
+                let mw = 380.0_f32.min(max_modal_w);
                 egui::Window::new("Document Options")
                     .order(egui::Order::Foreground)
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .frame(self.dark_modal_frame())
-                    .fixed_size(vec2(380.0, 320.0))
+                    .min_width(mw)
+                    .max_width(mw)
                     .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                     .show(ui.ctx(), |w| {
                         Self::apply_dark_hub_visuals(w);
-                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
+                        if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                         w.horizontal(|hdr| {
                             hdr.label(RichText::new(&doc_snapshot.name).size(15.5).strong().color(text_main));
                             hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1482,14 +1737,15 @@ impl UnifiedHomeState {
 
         // Delete Confirmation Modal
         if let Some(doc) = self.delete_target.clone() {
+            let mw = 380.0_f32.min(max_modal_w);
             egui::Window::new("Delete Document?")
                 .order(egui::Order::Foreground)
                 .title_bar(false)
                 .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_delete", true))
                 .collapsible(false)
                 .resizable(false)
-                .min_width(340.0)
-                .max_width(380.0)
+                .min_width(mw.min(340.0))
+                .max_width(mw)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
@@ -1507,7 +1763,7 @@ impl UnifiedHomeState {
                     w.add_space(6.0);
                     w.separator();
                     w.add_space(8.0);
-                    w.label(RichText::new(format!("Delete \"{}\" ({:.1} KB)?", doc.name, doc.size_bytes as f64 / 1024.0)).color(text_dim));
+                    w.label(RichText::new(format!("Delete "{}" ({:.1} KB)?", doc.name, doc.size_bytes as f64 / 1024.0)).color(text_dim));
                     w.add_space(8.0);
                     w.horizontal(|h| {
                         if h.button("Cancel").clicked() {
@@ -1533,14 +1789,15 @@ impl UnifiedHomeState {
         if let Some((id, mut draft)) = self.rename_target.clone() {
             let mut keep_open = true;
             let mut commit = false;
+            let mw = 380.0_f32.min(max_modal_w);
             egui::Window::new("Rename Document")
                 .order(egui::Order::Foreground)
                 .title_bar(false)
                 .frame(self.dark_modal_frame_animated(ui.ctx(), "ob_modal_rename", true))
                 .collapsible(false)
                 .resizable(false)
-                .min_width(340.0)
-                .max_width(380.0)
+                .min_width(mw.min(340.0))
+                .max_width(mw)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
@@ -1586,6 +1843,8 @@ impl UnifiedHomeState {
     fn render_documents_and_templates(
         &mut self,
         ui: &mut Ui,
+        is_phone: bool,
+        is_narrow: bool,
         bg_card: Color32,
         border_col: Color32,
         text_main: Color32,
@@ -1594,65 +1853,142 @@ impl UnifiedHomeState {
     ) -> HomeAction {
         let mut action = HomeAction::None;
 
-        ui.horizontal(|h| {
-            let title = match self.section {
-                HomeSection::Recent => "Recent documents",
-                HomeSection::Favorites => "Favorites (Pinned)",
-                _ => self.module_filter.map(|m| m.label()).unwrap_or("My documents"),
-            };
-            h.label(RichText::new(title).size(22.0).strong().color(text_main));
-            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                let sort_lbl = match self.sort_order {
-                    SortOrder::NewestFirst => "↓ Time ↓",
-                    SortOrder::NameAsc => "↓ Name ↑",
-                };
-                if rt.add(egui::Button::new(RichText::new(sort_lbl).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
-                    self.sort_order = match self.sort_order {
-                        SortOrder::NewestFirst => SortOrder::NameAsc,
-                        SortOrder::NameAsc => SortOrder::NewestFirst,
-                    };
-                }
-                if rt.add(egui::Button::new(RichText::new("Import").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
-                    action = HomeAction::ImportFromSaf;
-                }
-                if rt.add(egui::Button::new(RichText::new("Save Active").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+        let title = match self.section {
+            HomeSection::Recent => "Recent documents",
+            HomeSection::Favorites => "Favorites (Pinned)",
+            _ => self.module_filter.map(|m| m.label()).unwrap_or("My documents"),
+        };
+        let sort_lbl = match self.sort_order {
+            SortOrder::NewestFirst => "↓ Time ↓",
+            SortOrder::NameAsc => "↓ Name ↑",
+        };
+
+        if is_narrow {
+            // Phone Portrait: 3 clean zero-overlap rows
+            ui.horizontal(|h| {
+                h.label(RichText::new(title).size(20.0).strong().color(text_main));
+                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                    if rt
+                        .add(
+                            egui::Button::new(RichText::new("+ Create").size(12.5).strong().color(Color32::WHITE))
+                                .fill(accent_blue)
+                                .corner_radius(CornerRadius::same(10)),
+                        )
+                        .clicked()
+                    {
+                        self.show_create_modal = true;
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search_query)
+                    .hint_text("Search documents & templates...")
+                    .desired_width(ui.available_width()),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|h| {
+                h.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                if h.add(egui::Button::new(RichText::new("Save Active").size(12.0).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
                     action = HomeAction::SaveActiveToLibrary {
                         kind: self.active_export_kind,
                         name: self.active_doc_name.clone(),
                         tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
                     };
                 }
-                rt.add(egui::TextEdit::singleline(&mut self.search_query).hint_text("Search...").desired_width(180.0));
+                if h.add(egui::Button::new(RichText::new("Import").size(12.0).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    action = HomeAction::ImportFromSaf;
+                }
+                if h.add(egui::Button::new(RichText::new(sort_lbl).size(12.0).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    self.sort_order = match self.sort_order {
+                        SortOrder::NewestFirst => SortOrder::NameAsc,
+                        SortOrder::NameAsc => SortOrder::NewestFirst,
+                    };
+                }
             });
-        });
+        } else {
+            // Tablet & Phone Landscape (full width with drawer closed)
+            ui.horizontal(|h| {
+                h.label(RichText::new(title).size(22.0).strong().color(text_main));
+                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                    if rt.add(egui::Button::new(RichText::new(sort_lbl).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                        self.sort_order = match self.sort_order {
+                            SortOrder::NewestFirst => SortOrder::NameAsc,
+                            SortOrder::NameAsc => SortOrder::NewestFirst,
+                        };
+                    }
+                    if rt.add(egui::Button::new(RichText::new("Import").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                        action = HomeAction::ImportFromSaf;
+                    }
+                    if rt.add(egui::Button::new(RichText::new("Save Active").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                        action = HomeAction::SaveActiveToLibrary {
+                            kind: self.active_export_kind,
+                            name: self.active_doc_name.clone(),
+                            tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
+                        };
+                    }
+                    rt.add(
+                        egui::TextEdit::singleline(&mut self.search_query)
+                            .hint_text("Search...")
+                            .desired_width(if is_phone { 140.0 } else { 180.0 }),
+                    );
+                });
+            });
+        }
 
-        ui.add_space(16.0);
+        ui.add_space(if is_phone { 12.0 } else { 16.0 });
 
-        ui.horizontal(|h| {
-            h.label(RichText::new("Start a New Document / Templates").strong().size(14.5).color(text_main));
-            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+        if is_narrow || ui.available_width() < 640.0 {
+            ui.label(RichText::new("Start a New Document / Templates").strong().size(14.0).color(text_main));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|h| {
+                h.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 for (flt, lbl) in [
-                    (TemplateFilter::SlideBreak, "Slide Break"),
-                    (TemplateFilter::EclipseBreak, "Eclipse Break"),
-                    (TemplateFilter::DocBreak, "Doc Break"),
                     (TemplateFilter::All, "All (18)"),
+                    (TemplateFilter::DocBreak, "Doc Break"),
+                    (TemplateFilter::EclipseBreak, "Eclipse Break"),
+                    (TemplateFilter::SlideBreak, "Slide Break"),
                 ] {
                     let selected = self.template_filter == flt;
                     let pill = egui::Button::new(
-                        RichText::new(lbl).size(12.0).color(if selected { Color32::WHITE } else { text_dim }),
+                        RichText::new(lbl).size(11.5).color(if selected { Color32::WHITE } else { text_dim }),
                     )
                     .fill(if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) })
                     .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }))
                     .corner_radius(CornerRadius::same(14));
-                    if rt.add(pill).clicked() {
+                    if h.add(pill).clicked() {
                         self.template_filter = flt;
                     }
                 }
             });
-        });
+        } else {
+            ui.horizontal(|h| {
+                h.label(RichText::new("Start a New Document / Templates").strong().size(14.5).color(text_main));
+                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                    for (flt, lbl) in [
+                        (TemplateFilter::SlideBreak, "Slide Break"),
+                        (TemplateFilter::EclipseBreak, "Eclipse Break"),
+                        (TemplateFilter::DocBreak, "Doc Break"),
+                        (TemplateFilter::All, "All (18)"),
+                    ] {
+                        let selected = self.template_filter == flt;
+                        let pill = egui::Button::new(
+                            RichText::new(lbl).size(12.0).color(if selected { Color32::WHITE } else { text_dim }),
+                        )
+                        .fill(if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) })
+                        .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }))
+                        .corner_radius(CornerRadius::same(14));
+                        if rt.add(pill).clicked() {
+                            self.template_filter = flt;
+                        }
+                    }
+                });
+            });
+        }
 
         ui.add_space(10.0);
         let q = self.search_query.trim().to_lowercase();
+        let tpl_card_w = if is_narrow { 164.0 } else { 184.0 };
         ScrollArea::horizontal().id_salt("templates_strip").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |strip| {
             strip.horizontal(|h| {
                 h.spacing_mut().item_spacing.x = 12.0;
@@ -1677,9 +2013,9 @@ impl UnifiedHomeState {
                         .inner_margin(Margin::same(12))
                         .show(h, |card| {
                             card.vertical(|v| {
-                                v.set_width(184.0);
-                                v.set_min_height(86.0);
-                                let (bar_rect, _) = v.allocate_exact_size(vec2(184.0, 3.0), egui::Sense::hover());
+                                v.set_width(tpl_card_w);
+                                v.set_min_height(84.0);
+                                let (bar_rect, _) = v.allocate_exact_size(vec2(tpl_card_w, 3.0), egui::Sense::hover());
                                 v.painter().rect_filled(bar_rect, CornerRadius::same(2), tpl.accent);
                                 v.add_space(8.0);
                                 v.horizontal(|top| {
@@ -1714,18 +2050,22 @@ impl UnifiedHomeState {
             });
         });
 
-        ui.add_space(20.0);
+        ui.add_space(if is_phone { 14.0 } else { 20.0 });
 
-        ui.horizontal(|hdr| {
-            hdr.label(RichText::new("Name").size(12.0).color(text_dim));
-            hdr.add_space(220.0);
-            hdr.label(RichText::new("Tags").size(12.0).color(text_dim));
-            hdr.add_space(90.0);
-            hdr.label(RichText::new("Size").size(12.0).color(text_dim));
-            hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                rt.label(RichText::new("Actions").size(12.0).color(text_dim));
+        if is_narrow {
+            ui.label(RichText::new("Documents").size(12.5).strong().color(text_dim));
+        } else {
+            ui.horizontal(|hdr| {
+                hdr.label(RichText::new("Name").size(12.0).color(text_dim));
+                hdr.add_space(220.0);
+                hdr.label(RichText::new("Tags").size(12.0).color(text_dim));
+                hdr.add_space(90.0);
+                hdr.label(RichText::new("Size").size(12.0).color(text_dim));
+                hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                    rt.label(RichText::new("Actions").size(12.0).color(text_dim));
+                });
             });
-        });
+        }
         ui.add_space(6.0);
 
         let mut list: Vec<LibraryDoc> = self
@@ -1763,7 +2103,7 @@ impl UnifiedHomeState {
                 .fill(bg_card)
                 .stroke(Stroke::new(1.0, border_col))
                 .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(18))
+                .inner_margin(Margin::same(16))
                 .show(ui, |empty| {
                     empty.label(RichText::new("No documents saved in My documents yet. Tap + Create, any template above, or Import.").color(text_dim));
                 });
@@ -1779,66 +2119,136 @@ impl UnifiedHomeState {
                     .fill(bg_card)
                     .stroke(row_stroke)
                     .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(14, 10))
+                    .inner_margin(Margin::symmetric(if is_narrow { 10 } else { 14 }, 10))
                     .show(ui, |row| {
                         row.set_width(row.available_width());
-                        row.horizontal(|h| {
-                            egui::Frame::new()
-                                .fill(Color32::from_rgb(30, 41, 59))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::symmetric(8, 4))
-                                .show(h, |b| {
-                                    b.label(RichText::new(badge).strong().size(13.0).color(badge_col));
-                                });
-                            h.add_space(6.0);
-                            if h.button(RichText::new(&doc.name).strong().color(text_main)).clicked() {
-                                let bytes = if doc.file_rel.is_empty() {
-                                    Vec::new()
-                                } else {
-                                    fs::read(self.data_dir.join(&doc.file_rel)).unwrap_or_default()
-                                };
-                                action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
-                            }
-                            h.add_space(16.0);
-                            egui::Frame::new()
-                                .fill(Color32::from_rgb(30, 41, 59))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::symmetric(8, 2))
-                                .show(h, |t| {
-                                    t.horizontal(|th| {
-                                        th.label(RichText::new("•").color(tag_color(&doc.tag)));
-                                        th.label(RichText::new(&doc.tag).size(11.5).color(text_main));
+                        if is_narrow {
+                            // Phone Portrait: Clean 2-row document card (zero overlap!)
+                            row.horizontal(|h| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(7, 3))
+                                    .show(h, |b| {
+                                        b.label(RichText::new(badge).strong().size(12.5).color(badge_col));
                                     });
-                                });
-                            h.add_space(12.0);
-                            h.label(RichText::new(format!("{:.1} KB", doc.size_bytes as f64 / 1024.0)).size(12.0).color(text_dim));
-
-                            h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                if Self::paint_dots_icon(rt, text_dim).on_hover_text("Move to section / actions").clicked() {
-                                    self.menu_target_id = Some(doc.id.clone());
-                                }
-                                if rt.small_button("Delete").clicked() {
-                                    self.delete_target = Some(doc.clone());
-                                }
-                                if rt.small_button("Rename").clicked() {
-                                    self.rename_target = Some((doc.id.clone(), doc.name.clone()));
-                                }
-                                if Self::paint_share_icon(rt, text_dim).on_hover_text("Share & Print").clicked() {
-                                    self.share_target = Some(doc.clone());
-                                }
-                                let star_lbl = if doc.pinned {
-                                    RichText::new("★").color(Color32::from_rgb(250, 204, 21))
+                                h.add_space(6.0);
+                                let short_name: String = if doc.name.chars().count() > 24 {
+                                    format!("{}…", doc.name.chars().take(23).collect::<String>())
                                 } else {
-                                    RichText::new("☆").color(text_dim)
+                                    doc.name.clone()
                                 };
-                                if rt.small_button(star_lbl).clicked() {
-                                    if let Some(target) = self.docs.iter_mut().find(|d| d.id == doc.id) {
-                                        target.pinned = !target.pinned;
-                                        self.save_index();
-                                    }
+                                if h.button(RichText::new(&short_name).strong().size(13.0).color(text_main)).clicked() {
+                                    let bytes = if doc.file_rel.is_empty() {
+                                        Vec::new()
+                                    } else {
+                                        fs::read(self.data_dir.join(&doc.file_rel)).unwrap_or_default()
+                                    };
+                                    action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
                                 }
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    if Self::paint_dots_icon(rt, text_dim).on_hover_text("Move to section / actions").clicked() {
+                                        self.menu_target_id = Some(doc.id.clone());
+                                    }
+                                    let star_lbl = if doc.pinned {
+                                        RichText::new("★").color(Color32::from_rgb(250, 204, 21))
+                                    } else {
+                                        RichText::new("☆").color(text_dim)
+                                    };
+                                    if rt.small_button(star_lbl).clicked() {
+                                        if let Some(target) = self.docs.iter_mut().find(|d| d.id == doc.id) {
+                                            target.pinned = !target.pinned;
+                                            self.save_index();
+                                        }
+                                    }
+                                });
                             });
-                        });
+                            row.add_space(6.0);
+                            row.horizontal(|h| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(7, 2))
+                                    .show(h, |t| {
+                                        t.horizontal(|th| {
+                                            th.label(RichText::new("•").color(tag_color(&doc.tag)));
+                                            th.label(RichText::new(&doc.tag).size(11.0).color(text_main));
+                                        });
+                                    });
+                                h.add_space(6.0);
+                                h.label(RichText::new(format!("{:.1} KB", doc.size_bytes as f64 / 1024.0)).size(11.5).color(text_dim));
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    if rt.small_button("Delete").clicked() {
+                                        self.delete_target = Some(doc.clone());
+                                    }
+                                    if rt.small_button("Rename").clicked() {
+                                        self.rename_target = Some((doc.id.clone(), doc.name.clone()));
+                                    }
+                                    if Self::paint_share_icon(rt, text_dim).on_hover_text("Share & Print").clicked() {
+                                        self.share_target = Some(doc.clone());
+                                    }
+                                });
+                            });
+                        } else {
+                            // Tablet & Phone Landscape: Full single-row desktop layout
+                            row.horizontal(|h| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(8, 4))
+                                    .show(h, |b| {
+                                        b.label(RichText::new(badge).strong().size(13.0).color(badge_col));
+                                    });
+                                h.add_space(6.0);
+                                if h.button(RichText::new(&doc.name).strong().color(text_main)).clicked() {
+                                    let bytes = if doc.file_rel.is_empty() {
+                                        Vec::new()
+                                    } else {
+                                        fs::read(self.data_dir.join(&doc.file_rel)).unwrap_or_default()
+                                    };
+                                    action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
+                                }
+                                h.add_space(16.0);
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(8, 2))
+                                    .show(h, |t| {
+                                        t.horizontal(|th| {
+                                            th.label(RichText::new("•").color(tag_color(&doc.tag)));
+                                            th.label(RichText::new(&doc.tag).size(11.5).color(text_main));
+                                        });
+                                    });
+                                h.add_space(12.0);
+                                h.label(RichText::new(format!("{:.1} KB", doc.size_bytes as f64 / 1024.0)).size(12.0).color(text_dim));
+
+                                h.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                    if Self::paint_dots_icon(rt, text_dim).on_hover_text("Move to section / actions").clicked() {
+                                        self.menu_target_id = Some(doc.id.clone());
+                                    }
+                                    if rt.small_button("Delete").clicked() {
+                                        self.delete_target = Some(doc.clone());
+                                    }
+                                    if rt.small_button("Rename").clicked() {
+                                        self.rename_target = Some((doc.id.clone(), doc.name.clone()));
+                                    }
+                                    if Self::paint_share_icon(rt, text_dim).on_hover_text("Share & Print").clicked() {
+                                        self.share_target = Some(doc.clone());
+                                    }
+                                    let star_lbl = if doc.pinned {
+                                        RichText::new("★").color(Color32::from_rgb(250, 204, 21))
+                                    } else {
+                                        RichText::new("☆").color(text_dim)
+                                    };
+                                    if rt.small_button(star_lbl).clicked() {
+                                        if let Some(target) = self.docs.iter_mut().find(|d| d.id == doc.id) {
+                                            target.pinned = !target.pinned;
+                                            self.save_index();
+                                        }
+                                    }
+                                });
+                            });
+                        }
                     });
                 ui.add_space(6.0);
             }
@@ -1861,7 +2271,7 @@ impl UnifiedHomeState {
         ui.label(RichText::new("Exports directly to Android Storage (Downloads / Drive) via SAF, or prints natively via Android PrintManager.").color(text_dim));
         ui.add_space(12.0);
 
-        ui.horizontal(|h| {
+        ui.horizontal_wrapped(|h| {
             h.label(RichText::new("Active Engine:").color(text_main));
             for kind in [SuiteKind::DocBreak, SuiteKind::EclipseBreak, SuiteKind::SlideBreak] {
                 if h.selectable_label(self.active_export_kind == kind, RichText::new(kind.label()).color(text_main)).clicked() {
@@ -1995,8 +2405,8 @@ impl UnifiedHomeState {
                 f.label(RichText::new("Protect Document (Encrypt with Password)").strong().color(text_main));
                 f.label(RichText::new("Encrypts future .docx / .odt saves with your password.").size(12.5).color(text_dim));
                 f.add_space(6.0);
-                f.horizontal(|h| {
-                    h.add(egui::TextEdit::singleline(&mut self.encrypt_password).password(true).hint_text("Enter password..."));
+                f.horizontal_wrapped(|h| {
+                    h.add(egui::TextEdit::singleline(&mut self.encrypt_password).password(true).hint_text("Enter password...").desired_width(180.0));
                     if h.add(egui::Button::new(RichText::new("Encrypt").color(Color32::WHITE)).fill(accent_blue)).clicked() && !self.encrypt_password.is_empty() {
                         action = HomeAction::EncryptDoc(self.encrypt_password.clone());
                         self.encrypt_password.clear();
@@ -2033,7 +2443,7 @@ impl UnifiedHomeState {
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::same(14))
                 .show(ui, |f| {
-                    f.horizontal(|h| {
+                    f.horizontal_wrapped(|h| {
                         h.label(RichText::new(label).strong().color(text_main));
                         if let Ok(meta) = fs::metadata(&path) {
                             let doc_name = fs::read_to_string(&meta_path).unwrap_or_else(|_| fname.to_string());
@@ -2074,12 +2484,12 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.6.2 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.6.3 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));
                 f.add_space(12.0);
-                f.horizontal(|bh| {
+                f.horizontal_wrapped(|bh| {
                     if bh.add(egui::Button::new(RichText::new("View Terms & Open-Source Licenses").color(Color32::WHITE)).fill(Color32::from_rgb(38, 52, 84))).clicked() {
                         self.show_terms_review = true;
                     }

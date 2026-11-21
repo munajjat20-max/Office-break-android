@@ -11,7 +11,7 @@
         android:roundIcon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.OfficeBreak.Splash">
 
         <!-- Office Break v3.0.0: 100% Native Rust 3-in-1 PC Suite (WordCraft + GridCraft + DeckCraft on wgpu) -->
         <activity

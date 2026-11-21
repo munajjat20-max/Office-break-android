@@ -63,6 +63,7 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeOnInsetsChanged(topDp: Int, bottomDp: Int, imeDp: Int)
     private external fun nativeOnSystemThemeChanged(isDark: Boolean)
     private external fun nativeOnUserFontsChanged()
+    private external fun nativeOnAppPaused()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prepareUnifiedFontDirectory()
@@ -129,6 +130,13 @@ class OfficeBreakActivity : NativeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         reportSystemTheme(newConfig)
+    }
+
+    override fun onPause() {
+        try {
+            nativeOnAppPaused()
+        } catch (_: Throwable) {}
+        super.onPause()
     }
 
     private fun reportSystemTheme(config: Configuration) {
