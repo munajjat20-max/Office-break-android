@@ -1992,9 +1992,9 @@ impl eframe::App for OfficeBreakPcSuite {
                         w.separator();
                         w.add_space(8.0);
                         let note = if tab_kind == SuiteKind::EclipseBreak {
-                            format!("Close "{tab_title}"? Any unsaved changes in this workbook will be lost unless exported.")
+                            format!("Close \"{tab_title}\"? Any unsaved changes in this workbook will be lost unless exported.")
                         } else {
-                            format!("Save "{tab_title}" to My documents before closing?")
+                            format!("Save \"{tab_title}\" to My documents before closing?")
                         };
                         w.label(RichText::new(note).size(12.5).color(pal.text_dim));
                         w.add_space(12.0);

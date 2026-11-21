@@ -1763,7 +1763,7 @@ impl UnifiedHomeState {
                     w.add_space(6.0);
                     w.separator();
                     w.add_space(8.0);
-                    w.label(RichText::new(format!("Delete "{}" ({:.1} KB)?", doc.name, doc.size_bytes as f64 / 1024.0)).color(text_dim));
+                    w.label(RichText::new(format!("Delete \"{}\" ({:.1} KB)?", doc.name, doc.size_bytes as f64 / 1024.0)).color(text_dim));
                     w.add_space(8.0);
                     w.horizontal(|h| {
                         if h.button("Cancel").clicked() {
