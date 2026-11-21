@@ -923,7 +923,8 @@ impl UnifiedHomeState {
                 .collapsible(false)
                 .resizable(false)
                 .frame(Self::dark_modal_frame())
-                .fixed_width(420.0)
+                .min_width(420.0)
+                .max_width(420.0)
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
