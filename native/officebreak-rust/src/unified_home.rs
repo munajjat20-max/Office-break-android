@@ -98,6 +98,8 @@ pub struct SuiteOptions {
     pub doc_theme: AppThemeChoice,
     pub slide_theme: AppThemeChoice,
     pub sheet_theme: AppThemeChoice,
+    #[serde(default)]
+    pub accepted_terms_v1: bool,
 }
 
 impl Default for SuiteOptions {
@@ -111,6 +113,7 @@ impl Default for SuiteOptions {
             doc_theme: AppThemeChoice::System,
             slide_theme: AppThemeChoice::System,
             sheet_theme: AppThemeChoice::System,
+            accepted_terms_v1: false,
         }
     }
 }
@@ -222,6 +225,7 @@ pub struct UnifiedHomeState {
     pub options: SuiteOptions,
     pub show_create_modal: bool,
     pub show_settings_modal: bool,
+    pub show_terms_review: bool,
     pub active_export_kind: SuiteKind,
     pub active_doc_name: String,
     pub prop_title: String,
@@ -265,6 +269,7 @@ impl UnifiedHomeState {
             options,
             show_create_modal: false,
             show_settings_modal: false,
+            show_terms_review: false,
             active_export_kind: SuiteKind::DocBreak,
             active_doc_name: "Document.docx".into(),
             prop_title: String::new(),
@@ -281,13 +286,17 @@ impl UnifiedHomeState {
     }
 
     pub fn has_open_modal(&self) -> bool {
-        self.menu_target_id.is_some() || self.delete_target.is_some()
+        self.show_terms_review || self.menu_target_id.is_some() || self.delete_target.is_some()
             || self.rename_target.is_some()
             || self.show_create_modal
             || self.show_settings_modal
     }
 
     pub fn close_top_modal(&mut self) -> bool {
+        if self.show_terms_review {
+            self.show_terms_review = false;
+            return true;
+        }
         if self.menu_target_id.is_some() {
             self.menu_target_id = None;
             return true;
@@ -470,13 +479,12 @@ impl UnifiedHomeState {
                     h.label(RichText::new(label).size(13.5).color(text_col));
                     if let Some(cnt) = count_opt {
                         h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                            egui::Frame::new()
-                                .fill(Color32::from_rgb(30, 41, 59))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::symmetric(7, 2))
-                                .show(rt, |p| {
-                                    p.label(RichText::new(cnt.to_string()).size(11.0).color(Color32::from_rgb(148, 163, 184)));
-                                });
+                            let num_col = if active {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(148, 163, 184)
+                            };
+                            rt.label(RichText::new(cnt.to_string()).size(12.5).color(num_col));
                         });
                     }
                 });
@@ -541,7 +549,7 @@ impl UnifiedHomeState {
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(hdr, |pill| {
-                                pill.label(RichText::new("v3.4.1").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                                pill.label(RichText::new("v3.4.2").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                             });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
                             if rt.add(egui::Button::new(RichText::new("⚙").size(15.0).color(text_dim)).frame(false)).clicked() {
@@ -592,9 +600,9 @@ impl UnifiedHomeState {
                     s.label(RichText::new("SUITE MODULES").size(11.0).strong().color(text_dim));
                     s.add_space(6.0);
                     for (kind, sub_label) in [
-                        (SuiteKind::DocBreak, "Doc Break (Word)"),
-                        (SuiteKind::EclipseBreak, "Eclipse Break (Excel)"),
-                        (SuiteKind::SlideBreak, "Slide Break (PowerPoint)"),
+                        (SuiteKind::DocBreak, "Doc Break"),
+                        (SuiteKind::EclipseBreak, "Eclipse Break"),
+                        (SuiteKind::SlideBreak, "Slide Break"),
                     ] {
                         let cnt = self.docs.iter().filter(|d| d.kind == kind).count();
                         let active = self.section == HomeSection::MyDocuments && self.module_filter == Some(kind);
@@ -609,8 +617,9 @@ impl UnifiedHomeState {
                     s.label(RichText::new("TAGS").size(11.0).strong().color(text_dim));
                     s.add_space(6.0);
                     for (tag, dot_col) in ALL_TAGS {
+                        let cnt = self.docs.iter().filter(|d| d.tag == *tag).count();
                         let active = self.section == HomeSection::MyDocuments && self.tag_filter.as_deref() == Some(*tag);
-                        if Self::sidebar_row(s, tag, Some(("•", *dot_col)), None, active) {
+                        if Self::sidebar_row(s, tag, Some(("•", *dot_col)), Some(cnt), active) {
                             self.section = HomeSection::MyDocuments;
                             self.tag_filter = Some((*tag).to_string());
                             self.module_filter = None;
@@ -677,6 +686,126 @@ impl UnifiedHomeState {
                 });
             });
 
+
+        // First-run Terms & Conditions and Open-Source Licenses Agreement (shown once)
+        if !self.options.accepted_terms_v1 || self.show_terms_review {
+            let is_first_run = !self.options.accepted_terms_v1;
+            egui::Window::new("Terms & Open-Source Licenses")
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .frame(Self::dark_modal_frame())
+                .fixed_size(vec2(560.0, 500.0))
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ui.ctx(), |w| {
+                    Self::apply_dark_hub_visuals(w);
+                    w.horizontal(|hdr| {
+                        hdr.label(
+                            RichText::new("Terms & Conditions and Open-Source Licenses")
+                                .size(17.5)
+                                .strong()
+                                .color(text_main),
+                        );
+                        if !is_first_run {
+                            hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                                if rt.add(egui::Button::new(RichText::new("×").size(18.0).color(text_dim)).frame(false)).clicked() {
+                                    self.show_terms_review = false;
+                                }
+                            });
+                        }
+                    });
+                    w.add_space(6.0);
+                    w.label(
+                        RichText::new("By using Office Break, you agree to these Terms & Conditions and the open-source licenses of the bundled software and fonts.")
+                            .size(12.5)
+                            .color(Color32::from_rgb(147, 197, 253)),
+                    );
+                    w.add_space(8.0);
+                    w.separator();
+                    w.add_space(8.0);
+
+                    ScrollArea::vertical().id_salt("ob_terms_scroll").max_height(330.0).show(w, |s| {
+                        let sections: &[(&str, &str)] = &[
+                            (
+                                "1. Acceptance of Terms",
+                                "By tapping 'I Agree & Continue' or using Office Break ('the App'), you enter into a binding agreement to comply with these Terms & Conditions and all applicable third-party open-source licenses. If you do not agree, tap 'Decline & Exit' and uninstall the App.",
+                            ),
+                            (
+                                "2. 100% Offline Local Operation & Privacy",
+                                "Office Break operates strictly offline with zero internet permissions, zero telemetry, and zero cloud tracking. All documents, spreadsheets, presentations, settings, and imported fonts remain solely on your device under your exclusive control.",
+                            ),
+                            (
+                                "3. User Responsibility & Backups",
+                                "You are solely responsible for maintaining backups of your files, verifying the accuracy of exported PDF/DOCX/XLSX/PPTX files before sharing or printing, and ensuring your use of the App and any fonts or content you import complies with all applicable laws and third-party rights.",
+                            ),
+                            (
+                                "4. Disclaimer of Warranties ('AS IS')",
+                                "THE APP IS PROVIDED STRICTLY 'AS IS' AND 'AS AVAILABLE', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, DATA INTEGRITY, AND NON-INFRINGEMENT.",
+                            ),
+                            (
+                                "5. Limitation of Liability",
+                                "TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE DEVELOPERS, MAINTAINERS, OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING LOSS OF DATA, BUSINESS INTERRUPTION, OR LOST PROFITS) ARISING IN ANY WAY OUT OF THE USE OF OR INABILITY TO USE THE APP, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
+                            ),
+                            (
+                                "6. Trademark & Non-Affiliation Notice",
+                                "Office Break is an independent open-source office suite and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation, Google LLC, or Apple Inc. All product names, file formats, and font names mentioned for compatibility (such as Word, Excel, PowerPoint, Aptos, Calibri, and Cambria) are trademarks of their respective owners.",
+                            ),
+                            (
+                                "7. Open-Source Software & Font Licenses",
+                                "Office Break incorporates open-source software and fonts governed by their respective licenses, including: MIT and Apache-2.0 (Office Break native wrapper, egui, wgpu, Roboto, Caladea, Open Sans), SIL Open Font License 1.1 (Inter, Carlito, Liberation Sans/Serif/Mono, Lato, Montserrat, Merriweather, Playfair Display, EB Garamond, Comic Neue, Oswald, Lora, Nunito, Caveat, Noto Sans), AGPL-3.0 with Font Exception (URW Base 35: P052, C059, URW Bookman, URW Gothic, Z003), and the upstream Craft document engines. Full license texts are bundled with the application source.",
+                            ),
+                            (
+                                "8. Severability & Entire Agreement",
+                                "If any provision of these Terms is held invalid or unenforceable by a court of competent jurisdiction, the remaining provisions shall remain in full force and effect. These Terms constitute the entire agreement regarding your use of the App.",
+                            ),
+                        ];
+                        for (heading, body) in sections {
+                            s.label(RichText::new(*heading).size(13.0).strong().color(text_main));
+                            s.add_space(2.0);
+                            s.label(RichText::new(*body).size(12.0).color(text_dim));
+                            s.add_space(10.0);
+                        }
+                    });
+
+                    w.add_space(10.0);
+                    w.separator();
+                    w.add_space(10.0);
+                    w.horizontal(|bh| {
+                        if is_first_run {
+                            if bh
+                                .add(
+                                    egui::Button::new(RichText::new("Decline & Exit").size(13.0).color(Color32::from_rgb(248, 113, 113)))
+                                        .fill(Color32::from_rgb(30, 20, 30))
+                                        .stroke(Stroke::new(1.0, Color32::from_rgb(127, 29, 29)))
+                                        .corner_radius(CornerRadius::same(8)),
+                                )
+                                .clicked()
+                            {
+                                std::process::exit(0);
+                            }
+                        }
+                        bh.with_layout(Layout::right_to_left(Align::Center), |rt| {
+                            let label = if is_first_run { "I Agree & Continue" } else { "Close" };
+                            if rt
+                                .add(
+                                    egui::Button::new(RichText::new(label).size(13.5).strong().color(Color32::WHITE))
+                                        .fill(accent_blue)
+                                        .corner_radius(CornerRadius::same(8))
+                                        .min_size(vec2(160.0, 34.0)),
+                                )
+                                .clicked()
+                            {
+                                if is_first_run {
+                                    self.options.accepted_terms_v1 = true;
+                                    self.save_options();
+                                }
+                                self.show_terms_review = false;
+                            }
+                        });
+                    });
+                });
+        }
+
         // Centered `+ Create` Modal (matches 313240.jpg)
         if self.show_create_modal {
             let mut open = true;
@@ -702,11 +831,11 @@ impl UnifiedHomeState {
                     w.add_space(10.0);
                     let quick_rows: &[&[(&str, Color32, &str, &str, Option<SuiteKind>)]] = &[
                         &[
-                            ("W", Color32::from_rgb(59, 130, 246), "New doc", "Doc Break (Word)", Some(SuiteKind::DocBreak)),
-                            ("X", Color32::from_rgb(16, 185, 129), "New sheet", "Eclipse Break (Excel)", Some(SuiteKind::EclipseBreak)),
+                            ("W", Color32::from_rgb(59, 130, 246), "New doc", "Doc Break", Some(SuiteKind::DocBreak)),
+                            ("X", Color32::from_rgb(16, 185, 129), "New sheet", "Eclipse Break", Some(SuiteKind::EclipseBreak)),
                         ],
                         &[
-                            ("P", Color32::from_rgb(249, 115, 22), "New slide", "Slide Break (PowerPoint)", Some(SuiteKind::SlideBreak)),
+                            ("P", Color32::from_rgb(249, 115, 22), "New slide", "Slide Break", Some(SuiteKind::SlideBreak)),
                             ("+", Color32::from_rgb(100, 116, 139), "Import file", "Open from storage", None),
                         ],
                     ];
@@ -891,7 +1020,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.1 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.4.2 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1594,14 +1723,19 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.4.1 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.4.2 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));
                 f.add_space(12.0);
-                if f.add(egui::Button::new(RichText::new("Join ArtCraft Community on Discord").color(Color32::WHITE)).fill(accent_blue)).clicked() {
-                    android_saf_bridge::open_external_url("https://discord.gg/storytold");
-                }
+                f.horizontal(|bh| {
+                    if bh.add(egui::Button::new(RichText::new("View Terms & Open-Source Licenses").color(Color32::WHITE)).fill(Color32::from_rgb(38, 52, 84))).clicked() {
+                        self.show_terms_review = true;
+                    }
+                    if bh.add(egui::Button::new(RichText::new("Join ArtCraft Community on Discord").color(Color32::WHITE)).fill(accent_blue)).clicked() {
+                        android_saf_bridge::open_external_url("https://discord.gg/storytold");
+                    }
+                });
             });
     }
 }

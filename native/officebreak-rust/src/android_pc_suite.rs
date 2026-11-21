@@ -540,7 +540,7 @@ impl OfficeBreakPcSuite {
         cc.egui_ctx.set_fonts(unified_fonts.clone());
 
         let home = UnifiedHomeState::load(data_dir);
-        let show_home = home.options.start_on_home;
+        let show_home = home.options.start_on_home || !home.options.accepted_terms_v1;
 
         let mut suite = Self {
             show_home,
@@ -1327,7 +1327,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                             } else {
                                                 Stroke::new(1.0, Color32::from_rgb(42, 56, 88))
                                             };
-                                            let resp = egui::Frame::new()
+                                            egui::Frame::new()
                                                 .fill(fill)
                                                 .stroke(stroke)
                                                 .corner_radius(CornerRadius::same(16))
@@ -1340,45 +1340,42 @@ impl eframe::App for OfficeBreakPcSuite {
                                                         } else {
                                                             tab_title.clone()
                                                         };
-                                                        if ph.add(egui::Button::new(RichText::new(&short_title).size(12.0).color(Color32::WHITE)).frame(false)).clicked() {
+                                                        let title_resp = ph.add(
+                                                            egui::Button::new(RichText::new(&short_title).size(12.0).color(Color32::WHITE))
+                                                                .frame(false)
+                                                                .sense(egui::Sense::click_and_drag()),
+                                                        );
+                                                        if title_resp.clicked() {
                                                             self.active_tab_idx = Some(i);
                                                             self.show_home = false;
                                                             self.context_menu_pos = None;
                                                             self.home.active_export_kind = tab_kind;
                                                             self.home.active_doc_name = tab_title.clone();
                                                         }
+                                                        if title_resp.drag_started() {
+                                                            self.dragging_tab_id = Some(tab_id);
+                                                        }
+                                                        if self.dragging_tab_id == Some(tab_id) && title_resp.dragged() {
+                                                            let dx = title_resp.drag_delta().x;
+                                                            if dx > 18.0 && i + 1 < self.tabs.len() {
+                                                                swap_pair = Some((i, i + 1));
+                                                            } else if dx < -18.0 && i > 0 {
+                                                                swap_pair = Some((i, i - 1));
+                                                            }
+                                                        }
+                                                        if title_resp.drag_stopped() && self.dragging_tab_id == Some(tab_id) {
+                                                            self.dragging_tab_id = None;
+                                                        }
                                                         if ph.add(
-                                                            egui::Button::new(RichText::new(" × ").size(12.5).strong().color(Color32::from_rgb(203, 213, 225)))
+                                                            egui::Button::new(RichText::new("×").size(13.0).strong().color(Color32::from_rgb(203, 213, 225)))
                                                                 .fill(Color32::from_rgb(38, 52, 84))
-                                                                .corner_radius(CornerRadius::same(10)),
+                                                                .corner_radius(CornerRadius::same(10))
+                                                                .min_size(vec2(22.0, 20.0)),
                                                         ).clicked() {
                                                             close_idx = Some(i);
                                                         }
                                                     });
-                                                })
-                                                .response
-                                                .interact(egui::Sense::click_and_drag());
-                                            if resp.clicked() {
-                                                self.active_tab_idx = Some(i);
-                                                self.show_home = false;
-                                                self.context_menu_pos = None;
-                                                self.home.active_export_kind = tab_kind;
-                                                self.home.active_doc_name = tab_title.clone();
-                                            }
-                                            if resp.drag_started() {
-                                                self.dragging_tab_id = Some(tab_id);
-                                            }
-                                            if self.dragging_tab_id == Some(tab_id) && resp.dragged() {
-                                                let dx = resp.drag_delta().x;
-                                                if dx > 18.0 && i + 1 < self.tabs.len() {
-                                                    swap_pair = Some((i, i + 1));
-                                                } else if dx < -18.0 && i > 0 {
-                                                    swap_pair = Some((i, i - 1));
-                                                }
-                                            }
-                                            if resp.drag_stopped() && self.dragging_tab_id == Some(tab_id) {
-                                                self.dragging_tab_id = None;
-                                            }
+                                                });
                                         }
                                     }
                                 });
