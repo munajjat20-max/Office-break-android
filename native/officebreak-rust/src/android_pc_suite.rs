@@ -1274,7 +1274,7 @@ impl OfficeBreakPcSuite {
                 SilicaPalette::from_tier(self.home.effective_silica_tier())
                     .floating_bar_frame()
                     .show(ui, |bar| {
-                        bar.horizontal(|h| {
+                        bar.horizontal_centered(|h| {
                             let c = Color32::WHITE;
                             if h.button(RichText::new("Cut").size(12.5).color(c)).clicked() {
                                 self.pending_synthetic_events.push(Event::Cut);
@@ -1439,6 +1439,7 @@ impl eframe::App for OfficeBreakPcSuite {
                     } else {
                         Color32::from_rgb(24, 33, 56)
                     })
+                    .min_size(vec2(76.0, 28.0))
                     .corner_radius(CornerRadius::same(14));
                     if h.add(home_btn).clicked() {
                         self.show_home = true;

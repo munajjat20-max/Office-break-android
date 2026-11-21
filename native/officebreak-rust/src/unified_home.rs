@@ -681,7 +681,7 @@ impl UnifiedHomeState {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(7, 2))
                         .show(hdr, |pill| {
-                            pill.label(RichText::new("v3.6.0").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                            pill.label(RichText::new("v3.6.1").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                         });
                 });
                 side.add_space(10.0);
@@ -829,6 +829,7 @@ impl UnifiedHomeState {
         if !self.options.accepted_terms_v1 || self.show_terms_review {
             let is_first_run = !self.options.accepted_terms_v1;
             egui::Window::new("Terms & Open-Source Licenses")
+                .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
@@ -837,7 +838,7 @@ impl UnifiedHomeState {
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
-                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
+                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                     w.horizontal(|hdr| {
                         hdr.label(
                             RichText::new("Terms & Conditions and Open-Source Licenses")
@@ -957,6 +958,7 @@ impl UnifiedHomeState {
             };
 
             egui::Window::new("Share & Print")
+                .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
@@ -966,7 +968,7 @@ impl UnifiedHomeState {
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
-                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
+                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                     w.horizontal(|hdr| {
                         hdr.vertical(|vh| {
                             vh.label(RichText::new("Share & Print").size(18.0).strong().color(text_main));
@@ -1080,6 +1082,7 @@ impl UnifiedHomeState {
         if self.show_create_modal {
             let mut open = true;
             egui::Window::new("Create")
+                .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
@@ -1088,7 +1091,7 @@ impl UnifiedHomeState {
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
-                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
+                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                     w.horizontal(|hdr| {
                         hdr.label(RichText::new("Create").size(18.0).strong().color(text_main));
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1220,6 +1223,7 @@ impl UnifiedHomeState {
             let mut open = true;
             let mut dirty = false;
             egui::Window::new("Settings")
+                .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
@@ -1228,7 +1232,7 @@ impl UnifiedHomeState {
                 .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(ui.ctx(), |w| {
                     Self::apply_dark_hub_visuals(w);
-                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
+                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                     w.horizontal(|hdr| {
                         hdr.label(RichText::new("⚙  Settings").size(18.0).strong().color(text_main));
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1329,7 +1333,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.0 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.1 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1399,6 +1403,7 @@ impl UnifiedHomeState {
             if let Some(doc_snapshot) = self.docs.iter().find(|d| d.id == target_id).cloned() {
                 let mut keep_open = true;
                 egui::Window::new("Document Options")
+                    .order(egui::Order::Foreground)
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
@@ -1407,7 +1412,7 @@ impl UnifiedHomeState {
                     .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                     .show(ui.ctx(), |w| {
                         Self::apply_dark_hub_visuals(w);
-                    molten_silica::paint_glass_surface_effects(w, w.max_rect().expand(16.0), 16.0, self.effective_silica_tier(), self.options.reduce_motion);
+                    if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) { molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, self.effective_silica_tier(), self.options.reduce_motion); }
                         w.horizontal(|hdr| {
                             hdr.label(RichText::new(&doc_snapshot.name).size(15.5).strong().color(text_main));
                             hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1478,6 +1483,7 @@ impl UnifiedHomeState {
         // Delete Confirmation Modal
         if let Some(doc) = self.delete_target.clone() {
             egui::Window::new("Delete Document?")
+                .order(egui::Order::Foreground)
                 .frame(self.dark_modal_frame())
                 .collapsible(false)
                 .resizable(false)
@@ -1510,6 +1516,7 @@ impl UnifiedHomeState {
             let mut keep_open = true;
             let mut commit = false;
             egui::Window::new("Rename Document")
+                .order(egui::Order::Foreground)
                 .frame(self.dark_modal_frame())
                 .collapsible(false)
                 .resizable(false)
@@ -2031,7 +2038,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.6.0 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.6.1 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));
