@@ -1,6 +1,6 @@
 #![cfg(target_os = "android")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,6 +53,40 @@ struct StagedExport {
     display_name: String,
     delivery: ExportDelivery,
     created_at: Instant,
+}
+
+struct PendingInternalDelivery {
+    kind: SuiteKind,
+    display_name: String,
+    delivery: ExportDelivery,
+    created_at: Instant,
+}
+
+static PENDING_INTERNAL_DELIVERIES: OnceLock<Mutex<VecDeque<PendingInternalDelivery>>> = OnceLock::new();
+
+fn queue_internal_delivery(kind: SuiteKind, display_name: String, delivery: ExportDelivery) {
+    let q = PENDING_INTERNAL_DELIVERIES.get_or_init(|| Mutex::new(VecDeque::new()));
+    if let Ok(mut lock) = q.lock() {
+        lock.retain(|item| item.created_at.elapsed().as_secs() < 5);
+        lock.push_back(PendingInternalDelivery {
+            kind,
+            display_name,
+            delivery,
+            created_at: Instant::now(),
+        });
+    }
+}
+
+fn take_internal_delivery(kind: SuiteKind) -> Option<(String, ExportDelivery)> {
+    let q = PENDING_INTERNAL_DELIVERIES.get_or_init(|| Mutex::new(VecDeque::new()));
+    if let Ok(mut lock) = q.lock() {
+        lock.retain(|item| item.created_at.elapsed().as_secs() < 5);
+        if let Some(pos) = lock.iter().position(|item| item.kind == kind) {
+            let item = lock.remove(pos)?;
+            return Some((item.display_name, item.delivery));
+        }
+    }
+    None
 }
 
 static LOADED_DOC_FONTS: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
@@ -306,7 +340,9 @@ fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
         let (tx, rx) = mpsc::channel::<FileDialogAnswer>();
         match req {
             FileDialogRequest::Save { name, .. } => {
-                let path = allocate_staged_export(&name, ExportDelivery::SaveToDevice);
+                let (save_name, delivery) = take_internal_delivery(SuiteKind::DocBreak)
+                    .unwrap_or_else(|| (name.clone(), ExportDelivery::SaveToDevice));
+                let path = allocate_staged_export(&save_name, delivery);
                 let _ = tx.send(Ok(vec![path]));
             }
             FileDialogRequest::Open { purpose } | FileDialogRequest::OpenMany { purpose } => {
@@ -317,9 +353,16 @@ fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
         rx
     }));
     word_services.pick_save = Some(Box::new(|name: &str| {
-        Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
+        let (save_name, delivery) = take_internal_delivery(SuiteKind::DocBreak)
+            .unwrap_or_else(|| (name.to_string(), ExportDelivery::SaveToDevice));
+        Some(allocate_staged_export(&save_name, delivery))
     }));
     word_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
+        if let Some((save_name, delivery)) = take_internal_delivery(SuiteKind::DocBreak) {
+            let staged = allocate_staged_export(&save_name, delivery);
+            let _ = fs::write(&staged, bytes);
+            return Ok(());
+        }
         let clean = clean_export_filename(name);
         android_saf_bridge::launch_save_picker(&clean, bytes)
     }));
@@ -391,9 +434,16 @@ fn build_slide_app(ctx: &egui::Context) -> (SlideApp, mpsc::Sender<DeckControlRe
         android_saf_bridge::launch_open_picker(APP_SLIDE_BREAK, purpose, req_id);
     }));
     deck_services.pick_save = Some(Box::new(|name: &str| {
-        Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
+        let (save_name, delivery) = take_internal_delivery(SuiteKind::SlideBreak)
+            .unwrap_or_else(|| (name.to_string(), ExportDelivery::SaveToDevice));
+        Some(allocate_staged_export(&save_name, delivery))
     }));
     deck_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
+        if let Some((save_name, delivery)) = take_internal_delivery(SuiteKind::SlideBreak) {
+            let staged = allocate_staged_export(&save_name, delivery);
+            let _ = fs::write(&staged, bytes);
+            return;
+        }
         let clean = clean_export_filename(name);
         let _ = android_saf_bridge::launch_save_picker(&clean, bytes);
     }));
@@ -867,14 +917,15 @@ impl OfficeBreakPcSuite {
         let tag = self.home.tag_filter.clone().unwrap_or_else(|| "General".into());
         match &tab.engine {
             TabEngine::Word(_, tx, _) => {
-                let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
+                queue_internal_delivery(kind, fname.clone(), ExportDelivery::SaveToLibrary(kind, tag));
                 let (req, _) = WordControlRequest::new(
                     "engine.execute",
-                    json!({ "command": "file.saveAs", "params": { "path": staged } }),
+                    json!({ "command": "file.saveAs", "params": {} }),
                 );
                 let _ = tx.send(req);
             }
             TabEngine::Slide(_, tx, _) => {
+                queue_internal_delivery(kind, fname.clone(), ExportDelivery::SaveToLibrary(kind, tag.clone()));
                 let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
                 let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
                 let _ = tx.send(req);
@@ -999,11 +1050,7 @@ impl OfficeBreakPcSuite {
                     ctx.request_repaint();
                 }
                 NativeBridgeEvent::AppPaused => {
-                    if self.home.options.autosave_projects {
-                        for tab in &self.tabs {
-                            self.trigger_recovery_snapshot_for_tab(tab);
-                        }
-                    }
+                    // Flush library index & options silently without triggering external SAF save dialogs
                     self.home.save_index();
                     self.home.save_options();
                 }
@@ -1297,10 +1344,11 @@ impl OfficeBreakPcSuite {
                 let fname = if name.contains('.') { name } else { format!("{name}.{}", kind.ext()) };
                 match kind {
                     SuiteKind::DocBreak => {
-                        let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
-                        self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({ "path": staged }));
+                        queue_internal_delivery(kind, fname, ExportDelivery::SaveToLibrary(kind, tag));
+                        self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({}));
                     }
                     SuiteKind::SlideBreak => {
+                        queue_internal_delivery(kind, fname.clone(), ExportDelivery::SaveToLibrary(kind, tag.clone()));
                         let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
                         if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
                             if let TabEngine::Slide(_, tx, _) = &tab.engine {
@@ -2027,7 +2075,7 @@ impl eframe::App for OfficeBreakPcSuite {
 
                 if do_save_close {
                     self.save_tab_to_library(target_idx);
-                    self.pending_save_and_close_tab_id = Some((tab_id, 4));
+                    self.pending_save_and_close_tab_id = Some((tab_id, 10));
                     self.pending_close_tab_idx = None;
                     ui.ctx().request_repaint();
                 } else if do_discard_close {
