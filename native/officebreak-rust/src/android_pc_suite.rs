@@ -617,6 +617,7 @@ struct OfficeBreakPcSuite {
     pending_close_tab_idx: Option<usize>,
     pending_save_and_close_tab_id: Option<(u64, u8)>,
     launch_started_at: Option<Instant>,
+    applied_zoom: f32,
 }
 
 impl OfficeBreakPcSuite {
@@ -653,6 +654,7 @@ impl OfficeBreakPcSuite {
             pending_close_tab_idx: None,
             pending_save_and_close_tab_id: None,
             launch_started_at: Some(Instant::now()),
+            applied_zoom: 1.0,
         };
 
         if !show_home {
@@ -1478,25 +1480,21 @@ impl eframe::App for OfficeBreakPcSuite {
             self.context_menu_pos = Some(pos);
         }
 
-        // Phone-only adaptive viewport scaling for desktop-ribbon editors (Doc/Eclipse/Slide Break).
-        // Detects phones in BOTH portrait & landscape via Android's smallest-width rule (min(w, h) < 600dp).
-        // Tablets (min_dim >= 600dp, e.g. OnePlus Pad 3) stay at 1.0 zoom 100% untouched.
-        let cur_zoom = ctx.zoom_factor().max(0.1);
-        let rect_now = ctx.content_rect();
-        let native_w = rect_now.width() * cur_zoom;
-        let native_h = rect_now.height() * cur_zoom;
-        let is_phone_device = native_w > 100.0 && native_h > 100.0 && native_w.min(native_h) < 600.0;
+        // Phone-only adaptive viewport scaling using true Android OS displayMetrics (zero feedback loop!).
+        // Tablets (min(w, h) >= 600dp, e.g. OnePlus Pad 3) stay at 1.0 zoom 100% untouched.
+        let (os_w, os_h) = android_saf_bridge::screen_size_dp();
+        let is_phone_device = os_w > 100.0 && os_h > 100.0 && os_w.min(os_h) < 600.0;
         let desired_zoom = if self.show_home || self.active_tab_idx.is_none() || !is_phone_device {
             1.0
         } else {
-            // Target logical dimensions driven by Settings -> Phone Editor Scale (tablets stay 100% untouched)
             let (target_w, target_h) = self.home.options.phone_scale.target_dims();
-            let zx = native_w / target_w;
-            let zy = native_h / target_h;
+            let zx = os_w / target_w;
+            let zy = os_h / target_h;
             zx.min(zy).clamp(0.46, 1.0)
         };
-        if (cur_zoom - desired_zoom).abs() > 0.01 {
+        if (self.applied_zoom - desired_zoom).abs() > 0.01 {
             ctx.set_zoom_factor(desired_zoom);
+            self.applied_zoom = desired_zoom;
         }
 
         // Keep Android Back priority flag synchronized without blocking UI thread
@@ -1571,14 +1569,12 @@ impl eframe::App for OfficeBreakPcSuite {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let zoom = ui.ctx().zoom_factor().max(0.5);
+        let zoom = self.applied_zoom.max(0.46);
         let top_inset_dp = android_saf_bridge::inset_top_dp().clamp(18, 32) as f32;
-        let top_pad = (top_inset_dp / zoom).round().clamp(18.0, 56.0) as i8;
+        let top_pad = (top_inset_dp / zoom).round().clamp(18.0, 60.0) as i8;
         let screen_rect = ui.ctx().content_rect();
         let screen_w = screen_rect.width();
-        let native_w = screen_w * zoom;
-        let native_h = screen_rect.height() * zoom;
-        let is_phone = native_w > 100.0 && native_h > 100.0 && native_w.min(native_h) < 600.0;
+        let is_phone = android_saf_bridge::is_phone_device();
         let is_compact = screen_w < 680.0;
         if !is_compact {
             self.show_compact_tools = false;

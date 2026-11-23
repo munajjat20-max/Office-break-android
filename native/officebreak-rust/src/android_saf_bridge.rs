@@ -45,6 +45,8 @@ static INSET_TOP_DP: AtomicI32 = AtomicI32::new(32);
 static INSET_BOTTOM_DP: AtomicI32 = AtomicI32::new(0);
 static INSET_IME_DP: AtomicI32 = AtomicI32::new(0);
 static SYSTEM_DARK_MODE: AtomicBool = AtomicBool::new(true);
+static SCREEN_W_DP: AtomicI32 = AtomicI32::new(0);
+static SCREEN_H_DP: AtomicI32 = AtomicI32::new(0);
 
 fn queue() -> &'static Mutex<Vec<NativeBridgeEvent>> {
     EVENT_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
@@ -68,6 +70,18 @@ pub fn system_is_dark() -> bool {
 
 pub fn inset_ime_dp() -> i32 {
     INSET_IME_DP.load(Ordering::Relaxed).clamp(0, 600)
+}
+
+pub fn screen_size_dp() -> (f32, f32) {
+    (
+        SCREEN_W_DP.load(Ordering::Relaxed).max(0) as f32,
+        SCREEN_H_DP.load(Ordering::Relaxed).max(0) as f32,
+    )
+}
+
+pub fn is_phone_device() -> bool {
+    let (w, h) = screen_size_dp();
+    w > 100.0 && h > 100.0 && w.min(h) < 600.0
 }
 
 pub fn init_android_bridge(app: &AndroidApp) {
@@ -410,6 +424,19 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     if let Ok(mut q) = queue().lock() {
         q.push(NativeBridgeEvent::AppPaused);
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnScreenMetricsChanged<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _this: JClass<'local>,
+    width_dp: jint,
+    height_dp: jint,
+) {
+    SCREEN_W_DP.store(width_dp.max(0), Ordering::Relaxed);
+    SCREEN_H_DP.store(height_dp.max(0), Ordering::Relaxed);
 }
 
 pub fn launch_share_file(display_name: &str, mime_type: &str, bytes: &[u8]) -> Result<(), String> {

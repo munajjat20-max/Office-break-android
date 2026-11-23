@@ -64,6 +64,7 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeOnSystemThemeChanged(isDark: Boolean)
     private external fun nativeOnUserFontsChanged()
     private external fun nativeOnAppPaused()
+    private external fun nativeOnScreenMetricsChanged(widthDp: Int, heightDp: Int)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prepareUnifiedFontDirectory()
@@ -71,6 +72,7 @@ class OfficeBreakActivity : NativeActivity() {
         setupWindowInsetsListener()
         setupBackNavigation()
         reportSystemTheme(resources.configuration)
+        reportScreenMetrics()
         handleIncomingIntent(intent)
     }
 
@@ -130,6 +132,17 @@ class OfficeBreakActivity : NativeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         reportSystemTheme(newConfig)
+        reportScreenMetrics()
+    }
+
+    private fun reportScreenMetrics() {
+        try {
+            val dm = resources.displayMetrics
+            val density = dm.density.coerceAtLeast(1f)
+            val wDp = (dm.widthPixels / density).toInt().coerceAtLeast(1)
+            val hDp = (dm.heightPixels / density).toInt().coerceAtLeast(1)
+            nativeOnScreenMetricsChanged(wDp, hDp)
+        } catch (_: Throwable) {}
     }
 
     override fun onPause() {
