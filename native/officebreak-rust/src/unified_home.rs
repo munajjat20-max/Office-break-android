@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{
     Align, Color32, CornerRadius, Layout, Margin, RichText, ScrollArea, Stroke, Ui, Visuals, vec2,
@@ -290,6 +290,8 @@ pub struct UnifiedHomeState {
     pub menu_target_id: Option<String>,
     pub share_target: Option<LibraryDoc>,
     pub status_banner: Option<String>,
+    last_status_banner: Option<String>,
+    status_banner_shown_at: Option<Instant>,
     pub sidebar_open_compact: bool,
     pub data_dir: PathBuf,
 }
@@ -335,6 +337,8 @@ impl UnifiedHomeState {
             menu_target_id: None,
             share_target: None,
             status_banner: None,
+            last_status_banner: None,
+            status_banner_shown_at: None,
             sidebar_open_compact: false,
             data_dir,
         }
@@ -698,7 +702,7 @@ impl UnifiedHomeState {
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(7, 2))
                 .show(hdr, |pill| {
-                    pill.label(RichText::new("v3.6.5").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                    pill.label(RichText::new("v3.6.6").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                 });
             if is_phone {
                 hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -888,6 +892,19 @@ impl UnifiedHomeState {
             .frame(egui::Frame::NONE.fill(bg_main).inner_margin(Margin::same(if is_phone { 12 } else { 20 })))
             .show(ui, |main| {
                 ScrollArea::vertical().id_salt("home_main_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(main, |ui| {
+                    if self.status_banner != self.last_status_banner {
+                        self.last_status_banner = self.status_banner.clone();
+                        self.status_banner_shown_at = self.status_banner.as_ref().map(|_| Instant::now());
+                    }
+                    if let Some(shown_at) = self.status_banner_shown_at {
+                        if shown_at.elapsed().as_secs_f32() >= 5.0 {
+                            self.status_banner = None;
+                            self.last_status_banner = None;
+                            self.status_banner_shown_at = None;
+                        } else {
+                            ui.ctx().request_repaint_after(Duration::from_millis(250));
+                        }
+                    }
                     if let Some(msg) = self.status_banner.clone() {
                         egui::Frame::new()
                             .fill(Color32::from_rgb(23, 37, 84))
@@ -899,6 +916,8 @@ impl UnifiedHomeState {
                                     h.label(RichText::new(msg).color(text_main));
                                     if h.small_button("Dismiss").clicked() {
                                         self.status_banner = None;
+                                        self.last_status_banner = None;
+                                        self.status_banner_shown_at = None;
                                     }
                                 });
                             });
@@ -1574,7 +1593,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.5 Native").strong().color(text_main));
+                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.6 Native").strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -2482,7 +2501,7 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.6.5 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new("Office Break v3.6.6 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));

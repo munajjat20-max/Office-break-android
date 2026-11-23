@@ -125,7 +125,77 @@ fn sync_unified_document_fonts(data_dir: &Path) {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(&path) {
-                if bytes.len() <= 32 * 1024 * 1024 {
+                if bytes.len() <= 48 * 1024 * 1024 {
+                    let _ = wc_db.add_font(bytes.clone());
+                    let _ = dc_db.add_font(bytes);
+                    if let Ok(mut s) = loaded.lock() {
+                        s.insert(path);
+                    }
+                }
+            }
+        }
+    }
+
+    // Load Android OS international fallback fonts (CJK, Arabic, Indic, Thai, Symbols)
+    // directly from /system/fonts and /product/fonts so external non-Latin docs never render as tofu boxes (0 MB APK bloat).
+    let sys_prefixes = [
+        "notosanscjk",
+        "notoserifcjk",
+        "droidsansfallback",
+        "notosanssc",
+        "notosanstc",
+        "notosansjp",
+        "notosanskr",
+        "notonaskharabic",
+        "notosansarabic",
+        "notosansdevanagari",
+        "notosanstamil",
+        "notosansthai",
+        "notosanshebrew",
+        "notosanssymbols",
+    ];
+    for sys_dir in [Path::new("/system/fonts"), Path::new("/product/fonts")] {
+        let Ok(entries) = std::fs::read_dir(sys_dir) else { continue };
+        let mut sys_paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                if !p.is_file() {
+                    return false;
+                }
+                let ext_ok = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| {
+                        e.eq_ignore_ascii_case("ttf")
+                            || e.eq_ignore_ascii_case("otf")
+                            || e.eq_ignore_ascii_case("ttc")
+                    })
+                    .unwrap_or(false);
+                if !ext_ok {
+                    return false;
+                }
+                let fname = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.to_ascii_lowercase())
+                    .unwrap_or_default();
+                sys_prefixes.iter().any(|pref| fname.starts_with(pref))
+            })
+            .collect();
+        sys_paths.sort();
+
+        for path in sys_paths {
+            let already = loaded
+                .lock()
+                .ok()
+                .map(|s| s.contains(&path))
+                .unwrap_or(false);
+            if already {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&path) {
+                if bytes.len() <= 64 * 1024 * 1024 {
                     let _ = wc_db.add_font(bytes.clone());
                     let _ = dc_db.add_font(bytes);
                     if let Ok(mut s) = loaded.lock() {
