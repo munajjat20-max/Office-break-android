@@ -882,7 +882,7 @@ impl OfficeBreakPcSuite {
         let is_img = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].iter().any(|e| lower.ends_with(e));
         if is_img && !bytes.is_empty() {
             if let Some(tab) = self.active_tab_mut() {
-                match &tab.engine {
+                match &mut tab.engine {
                     TabEngine::Word(_, _, inbox) => {
                         if let Ok(mut q) = inbox.lock() {
                             q.push((name, bytes));
@@ -890,10 +890,10 @@ impl OfficeBreakPcSuite {
                         self.show_home = false;
                         return;
                     }
-                    TabEngine::Slide(_, _, inbox) => {
-                        if let Ok(mut q) = inbox.lock() {
-                            q.push(DeckInboxEvent::File(DeckInboxFile { id: 0, name, bytes }));
-                        }
+                    TabEngine::Slide(slide, _, _) => {
+                        // DeckCraft drops inbox files whose id it did not issue itself via begin_external_file.
+                        // Deliver straight to SlideApp so the picture is inserted onto the active slide.
+                        slide.open_or_insert_bytes(&name, &bytes);
                         self.show_home = false;
                         return;
                     }
@@ -917,7 +917,7 @@ impl OfficeBreakPcSuite {
             return;
         }
         if let Some(tab) = self.active_tab_mut() {
-            match &tab.engine {
+            match &mut tab.engine {
                 TabEngine::Word(_, _, inbox) => {
                     if let Ok(mut q) = inbox.lock() {
                         q.push((name, bytes));
@@ -928,10 +928,10 @@ impl OfficeBreakPcSuite {
                         q.push((name, bytes));
                     }
                 }
-                TabEngine::Slide(_, _, inbox) => {
-                    if let Ok(mut q) = inbox.lock() {
-                        q.push(DeckInboxEvent::File(DeckInboxFile { id: 0, name, bytes }));
-                    }
+                TabEngine::Slide(slide, _, _) => {
+                    // DeckCraft drops inbox files whose id was not registered by begin_external_file (id: 0).
+                    // open_or_insert_bytes registers an internal id and parses the PPTX/POTX archive directly.
+                    slide.open_or_insert_bytes(&name, &bytes);
                 }
             }
         }
@@ -1152,8 +1152,13 @@ impl OfficeBreakPcSuite {
                         _ => SuiteKind::DocBreak,
                     };
                     if req_id > 0 {
+                        let lower = name.to_ascii_lowercase();
+                        let is_presentation = lower.ends_with(".pptx")
+                            || lower.ends_with(".potx")
+                            || lower.ends_with(".ppt")
+                            || lower.ends_with(".odp");
                         if let Some(tab) = self.active_tab_mut() {
-                            match &tab.engine {
+                            match &mut tab.engine {
                                 TabEngine::Sheet(_, _, pic_slot) if req_id == 1 => {
                                     if let Ok(mut s) = pic_slot.lock() {
                                         if let Some(pinbox) = s.take() {
@@ -1165,6 +1170,9 @@ impl OfficeBreakPcSuite {
                                     }
                                 }
                                 TabEngine::Slide(_, _, inbox) => {
+                                    if is_presentation {
+                                        tab.title = name.clone();
+                                    }
                                     if let Ok(mut q) = inbox.lock() {
                                         q.push(DeckInboxEvent::File(DeckInboxFile { id: req_id, name, bytes }));
                                     }
