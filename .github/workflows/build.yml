@@ -196,9 +196,7 @@ jobs:
           cp "app/build/outputs/apk/debug/app-debug.apk" "../OfficeBreak-v${VER}-Debug.apk"
           CERT_OUT=$("$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)/apksigner" verify --print-certs "../OfficeBreak-v${VER}-Debug.apk")
           echo "$CERT_OUT"
-          if [ -z "$OB_KEYSTORE_PATH" ]; then
-            echo "::warning::OB_KEYSTORE_B64 secret is not set — Debug APK used an ephemeral runner keystore and cannot update in place over previous CI builds."
-          fi
+          echo "Debug APKs are signed with the committed android/app/debug.keystore (stable cert, updates install in place)."
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

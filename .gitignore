@@ -3,6 +3,8 @@
 *.jks
 *.pem
 *.keystore
+# Debug-only key (public password "android"): committed on purpose so debug APKs update in place
+!android/app/debug.keystore
 
 # Build outputs & caches
 build/
