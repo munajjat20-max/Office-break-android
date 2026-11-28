@@ -743,6 +743,36 @@ pub fn render_launch_face(ctx: &egui::Context, elapsed: f32, reduce_motion: bool
             painter.line_segment([xform(-16.0, 3.5), xform(-16.0, 11.5)], arm_stroke);
             painter.line_segment([xform(16.0, 3.5), xform(16.0, 11.5)], arm_stroke);
 
+            // 4b. Small "Pure Rust" tagline directly beneath the hero title (rust-orange, tracked caps)
+            {
+                let tag_text = "PURE RUST";
+                let tag_size = (title_size * 0.21).clamp(12.0, 22.0);
+                let tag_font = egui::FontId::new(tag_size, egui::FontFamily::Name("ob_launch_rounded".into()));
+                let tracking = tag_size * 0.32;
+                let glyphs: Vec<_> = tag_text
+                    .chars()
+                    .map(|ch| painter.layout_no_wrap(ch.to_string(), tag_font.clone(), Color32::WHITE))
+                    .collect();
+                let total_w: f32 = glyphs.iter().map(|g| g.size().x).sum::<f32>()
+                    + tracking * (glyphs.len().saturating_sub(1)) as f32;
+                let tag_y = title_rect.bottom() + title_size * 0.10;
+                let mut x = title_center.x - total_w * 0.5;
+                let tag_alpha = (230.0 * master_alpha).round() as u8;
+                let glow_col = Color32::from_rgba_unmultiplied(222, 90, 40, (40.0 * master_alpha * breathe).round() as u8);
+                let tag_col = Color32::from_rgba_unmultiplied(247, 128, 66, tag_alpha);
+                for (ch, g) in tag_text.chars().zip(glyphs.iter()) {
+                    let s = ch.to_string();
+                    let pos = egui::pos2(x, tag_y);
+                    for k in 0..4 {
+                        let ang = k as f32 * std::f32::consts::TAU / 4.0;
+                        let off = vec2(ang.cos(), ang.sin()) * (tag_size * 0.06);
+                        painter.text(pos + off, egui::Align2::LEFT_TOP, s.clone(), tag_font.clone(), glow_col);
+                    }
+                    painter.text(pos, egui::Align2::LEFT_TOP, s, tag_font.clone(), tag_col);
+                    x += g.size().x + tracking;
+                }
+            }
+
             // 5. Subtitle: "with Molten Silica" (Glass bevel + cool blue -> warm amber molten gradient + sheen)
             let sub_text = "with Molten Silica";
             let sub_size = (title_size * 0.44).clamp(18.0, 38.0);
