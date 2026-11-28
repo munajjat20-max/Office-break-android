@@ -1,6 +1,7 @@
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -29,9 +30,150 @@ fn default_deck() -> NativeDeckModel {
     }
 }
 
+fn normalize_zip_path(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches('/').to_string()
+}
+
 fn slide_index_from_name(name: &str) -> Option<usize> {
-    let stripped = name.strip_prefix("ppt/slides/slide")?.strip_suffix(".xml")?;
-    stripped.parse::<usize>().ok()
+    let norm = normalize_zip_path(name);
+    let lower = norm.to_ascii_lowercase();
+    let stripped = lower
+        .strip_prefix("ppt/slides/slide")?
+        .strip_suffix(".xml")?;
+    let digits = stripped.trim_start_matches('_');
+    digits.parse::<usize>().ok()
+}
+
+fn resolve_slide_paths_from_rels<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Vec<String> {
+    let mut rel_targets: HashMap<String, String> = HashMap::new();
+    let rels_entry_name = (0..archive.len()).find_map(|i| {
+        let f = archive.by_index(i).ok()?;
+        let norm = normalize_zip_path(f.name());
+        if norm.eq_ignore_ascii_case("ppt/_rels/presentation.xml.rels") {
+            Some(f.name().to_string())
+        } else {
+            None
+        }
+    });
+
+    if let Some(rels_name) = rels_entry_name {
+        if let Ok(mut f) = archive.by_name(&rels_name) {
+            let mut xml = String::new();
+            if f.read_to_string(&mut xml).is_ok() {
+                let mut reader = Reader::from_str(&xml);
+                let mut buf = Vec::new();
+                loop {
+                    match reader.read_event_into(&mut buf) {
+                        Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                            if e.local_name().as_ref() == b"Relationship" {
+                                let mut id = String::new();
+                                let mut target = String::new();
+                                let mut rel_type = String::new();
+                                for attr in e.attributes().flatten() {
+                                    match attr.key.local_name().as_ref() {
+                                        b"Id" => {
+                                            if let Ok(v) = attr.unescape_value() {
+                                                id = v.into_owned();
+                                            }
+                                        }
+                                        b"Target" => {
+                                            if let Ok(v) = attr.unescape_value() {
+                                                target = v.into_owned();
+                                            }
+                                        }
+                                        b"Type" => {
+                                            if let Ok(v) = attr.unescape_value() {
+                                                rel_type = v.into_owned();
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                if !id.is_empty()
+                                    && !target.is_empty()
+                                    && rel_type.to_ascii_lowercase().ends_with("/slide")
+                                {
+                                    let norm_target = normalize_zip_path(&target);
+                                    let full_path = if norm_target.starts_with("ppt/") {
+                                        norm_target
+                                    } else if let Some(rest) = norm_target.strip_prefix("../") {
+                                        rest.to_string()
+                                    } else {
+                                        format!("ppt/{}", norm_target)
+                                    };
+                                    rel_targets.insert(id, full_path);
+                                }
+                            }
+                        }
+                        Ok(Event::Eof) | Err(_) => break,
+                        _ => {}
+                    }
+                    buf.clear();
+                }
+            }
+        }
+    }
+
+    if rel_targets.is_empty() {
+        return Vec::new();
+    }
+
+    let pres_entry_name = (0..archive.len()).find_map(|i| {
+        let f = archive.by_index(i).ok()?;
+        let norm = normalize_zip_path(f.name());
+        if norm.eq_ignore_ascii_case("ppt/presentation.xml") {
+            Some(f.name().to_string())
+        } else {
+            None
+        }
+    });
+
+    let mut ordered_paths = Vec::new();
+    if let Some(pres_name) = pres_entry_name {
+        if let Ok(mut f) = archive.by_name(&pres_name) {
+            let mut xml = String::new();
+            if f.read_to_string(&mut xml).is_ok() {
+                let mut reader = Reader::from_str(&xml);
+                let mut buf = Vec::new();
+                loop {
+                    match reader.read_event_into(&mut buf) {
+                        Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                            if e.local_name().as_ref() == b"sldId" {
+                                for attr in e.attributes().flatten() {
+                                    if attr.key.local_name().as_ref() == b"id"
+                                        && attr.key.as_ref() != b"id"
+                                    {
+                                        if let Ok(rid) = attr.unescape_value() {
+                                            if let Some(path) = rel_targets.get(rid.as_ref()) {
+                                                ordered_paths.push(path.clone());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Ok(Event::Eof) | Err(_) => break,
+                        _ => {}
+                    }
+                    buf.clear();
+                }
+            }
+        }
+    }
+
+    if ordered_paths.is_empty() {
+        let mut fallback: Vec<(usize, String)> = rel_targets
+            .into_values()
+            .enumerate()
+            .map(|(i, p)| (slide_index_from_name(&p).unwrap_or(i + 1), p))
+            .collect();
+        fallback.sort_by_key(|(idx, _)| *idx);
+        ordered_paths = fallback.into_iter().map(|(_, p)| p).collect();
+    }
+
+    ordered_paths
 }
 
 pub fn parse_pptx_bytes(bytes: &[u8]) -> Result<NativeDeckModel, String> {
@@ -45,29 +187,43 @@ pub fn parse_pptx_bytes(bytes: &[u8]) -> Result<NativeDeckModel, String> {
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Invalid PPTX zip: {}", e))?;
 
-    let mut slide_entries: Vec<(usize, String)> = Vec::new();
+    // Map normalized lowercase ZIP paths to actual entry names inside the archive
+    let mut entry_lookup: HashMap<String, String> = HashMap::new();
+    let mut numeric_entries: Vec<(usize, String)> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name().to_string();
-            if let Some(num) = slide_index_from_name(&name) {
-                slide_entries.push((num, name));
+            let raw_name = file.name().to_string();
+            let norm = normalize_zip_path(&raw_name);
+            entry_lookup.insert(norm.to_ascii_lowercase(), raw_name.clone());
+            if let Some(num) = slide_index_from_name(&norm) {
+                numeric_entries.push((num, raw_name));
             }
         }
     }
-    slide_entries.sort_by_key(|(num, _)| *num);
+
+    // Prefer exact slide order from presentation.xml + presentation.xml.rels; fallback to numeric scan
+    let rels_paths = resolve_slide_paths_from_rels(&mut archive);
+    let mut resolved_entries: Vec<(usize, String)> = Vec::new();
+    for (idx, rel_path) in rels_paths.into_iter().enumerate() {
+        let key = normalize_zip_path(&rel_path).to_ascii_lowercase();
+        if let Some(actual_name) = entry_lookup.get(&key) {
+            resolved_entries.push((idx + 1, actual_name.clone()));
+        }
+    }
+
+    if resolved_entries.is_empty() {
+        numeric_entries.sort_by_key(|(num, _)| *num);
+        resolved_entries = numeric_entries;
+    }
 
     let mut slides: Vec<NativeSlide> = Vec::new();
-    for (num, path) in slide_entries {
+    for (num, path) in resolved_entries {
         if let Ok(mut f) = archive.by_name(&path) {
             let mut xml = String::new();
             if f.read_to_string(&mut xml).is_ok() {
-                let paras = extract_slide_paragraphs(&xml);
-                let title = paras.first().cloned().unwrap_or_else(|| format!("Slide {}", num));
-                let body = if paras.len() > 1 {
-                    paras[1..].join("\n")
-                } else {
-                    String::new()
-                };
+                let (parsed_title, body_paras) = extract_slide_content(&xml);
+                let title = parsed_title.unwrap_or_else(|| format!("Slide {}", num));
+                let body = body_paras.join("\n");
                 slides.push(NativeSlide {
                     id: format!("s_{}", num),
                     title,
@@ -87,38 +243,74 @@ pub fn parse_pptx_bytes(bytes: &[u8]) -> Result<NativeDeckModel, String> {
     })
 }
 
-fn extract_slide_paragraphs(xml: &str) -> Vec<String> {
+fn extract_slide_content(xml: &str) -> (Option<String>, Vec<String>) {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut buf = Vec::new();
-    let mut paras = Vec::new();
+
+    let mut title_paras: Vec<String> = Vec::new();
+    let mut body_paras: Vec<String> = Vec::new();
+
+    let mut in_sp = false;
+    let mut is_title_shape = false;
+    let mut is_non_content_ph = false;
     let mut in_p = false;
     let mut in_t = false;
-    let mut cur = String::new();
+    let mut cur_para = String::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => match e.local_name().as_ref() {
+                b"sp" => {
+                    in_sp = true;
+                    is_title_shape = false;
+                    is_non_content_ph = false;
+                }
+                b"ph" if in_sp => {
+                    check_placeholder_type(e, &mut is_title_shape, &mut is_non_content_ph);
+                }
                 b"p" => {
                     in_p = true;
-                    cur.clear();
+                    cur_para.clear();
                 }
                 b"t" if in_p => in_t = true,
                 _ => {}
             },
+            Ok(Event::Empty(ref e)) => match e.local_name().as_ref() {
+                b"ph" if in_sp => {
+                    check_placeholder_type(e, &mut is_title_shape, &mut is_non_content_ph);
+                }
+                b"tab" if in_p => cur_para.push('\t'),
+                b"br" | b"cr" if in_p => cur_para.push('\n'),
+                _ => {}
+            },
             Ok(Event::Text(e)) if in_p && in_t => {
                 if let Ok(txt) = e.unescape() {
-                    cur.push_str(&txt);
+                    cur_para.push_str(&txt);
+                }
+            }
+            Ok(Event::CData(e)) if in_p && in_t => {
+                if let Ok(txt) = std::str::from_utf8(e.as_ref()) {
+                    cur_para.push_str(txt);
                 }
             }
             Ok(Event::End(ref e)) => match e.local_name().as_ref() {
                 b"t" => in_t = false,
                 b"p" if in_p => {
                     in_p = false;
-                    let trimmed = cur.trim();
-                    if !trimmed.is_empty() {
-                        paras.push(trimmed.to_string());
+                    let trimmed = cur_para.trim();
+                    if !trimmed.is_empty() && !is_non_content_ph {
+                        if is_title_shape {
+                            title_paras.push(trimmed.to_string());
+                        } else {
+                            body_paras.push(trimmed.to_string());
+                        }
                     }
+                }
+                b"sp" => {
+                    in_sp = false;
+                    is_title_shape = false;
+                    is_non_content_ph = false;
                 }
                 _ => {}
             },
@@ -127,7 +319,33 @@ fn extract_slide_paragraphs(xml: &str) -> Vec<String> {
         }
         buf.clear();
     }
-    paras
+
+    if !title_paras.is_empty() {
+        (Some(title_paras.join(" ")), body_paras)
+    } else if !body_paras.is_empty() {
+        let first = body_paras.remove(0);
+        (Some(first), body_paras)
+    } else {
+        (None, Vec::new())
+    }
+}
+
+fn check_placeholder_type(
+    e: &quick_xml::events::BytesStart<'_>,
+    is_title_shape: &mut bool,
+    is_non_content_ph: &mut bool,
+) {
+    for attr in e.attributes().flatten() {
+        if attr.key.local_name().as_ref() == b"type" {
+            if let Ok(v) = attr.unescape_value() {
+                match v.as_ref() {
+                    "title" | "ctrTitle" => *is_title_shape = true,
+                    "sldNum" | "ftr" | "dt" => *is_non_content_ph = true,
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 fn xml_escape(input: &str) -> String {
@@ -255,7 +473,7 @@ pub fn write_pptx_bytes(deck: &NativeDeckModel) -> Result<Vec<u8>, String> {
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
       <p:grpSpPr/>
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
         <p:spPr><a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="900000"/></a:xfrm></p:spPr>
         <p:txBody>
           <a:bodyPr/><a:lstStyle/>
@@ -263,7 +481,7 @@ pub fn write_pptx_bytes(deck: &NativeDeckModel) -> Result<Vec<u8>, String> {
         </p:txBody>
       </p:sp>
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>
         <p:spPr><a:xfrm><a:off x="457200" y="1350000"/><a:ext cx="8229600" cy="3400000"/></a:xfrm></p:spPr>
         <p:txBody>
           <a:bodyPr/><a:lstStyle/>

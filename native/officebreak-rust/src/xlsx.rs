@@ -47,6 +47,10 @@ fn default_empty_sheet() -> NativeSheetModel {
     }
 }
 
+fn normalize_zip_path(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches('/').to_string()
+}
+
 fn col_letters_to_index(letters: &str) -> usize {
     let mut idx = 0usize;
     for b in letters.bytes() {
@@ -81,6 +85,98 @@ fn parse_cell_ref(cell_ref: &str) -> Option<(usize, usize)> {
     Some((row_num - 1, col_letters_to_index(col_part)))
 }
 
+fn resolve_first_worksheet_path<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    entry_lookup: &HashMap<String, String>,
+    first_rid: Option<&str>,
+) -> Option<String> {
+    if let Some(rels_actual) = entry_lookup.get("xl/_rels/workbook.xml.rels") {
+        if let Ok(mut f) = archive.by_name(rels_actual) {
+            let mut xml = String::new();
+            if f.read_to_string(&mut xml).is_ok() {
+                let mut reader = Reader::from_str(&xml);
+                let mut buf = Vec::new();
+                let mut first_ws_target: Option<String> = None;
+                loop {
+                    match reader.read_event_into(&mut buf) {
+                        Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                            if e.local_name().as_ref() == b"Relationship" {
+                                let mut id = String::new();
+                                let mut target = String::new();
+                                let mut rel_type = String::new();
+                                for attr in e.attributes().flatten() {
+                                    match attr.key.local_name().as_ref() {
+                                        b"Id" => {
+                                            if let Ok(v) = attr.unescape_value() {
+                                                id = v.into_owned();
+                                            }
+                                        }
+                                        b"Target" => {
+                                            if let Ok(v) = attr.unescape_value() {
+                                                target = v.into_owned();
+                                            }
+                                        }
+                                        b"Type" => {
+                                            if let Ok(v) = attr.unescape_value() {
+                                                rel_type = v.into_owned();
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                if !target.is_empty()
+                                    && rel_type.to_ascii_lowercase().ends_with("/worksheet")
+                                {
+                                    let norm = normalize_zip_path(&target);
+                                    let full = if norm.starts_with("xl/") {
+                                        norm
+                                    } else if let Some(rest) = norm.strip_prefix("../") {
+                                        rest.to_string()
+                                    } else {
+                                        format!("xl/{}", norm)
+                                    };
+                                    if first_rid.map(|r| r == id).unwrap_or(false) {
+                                        if let Some(actual) =
+                                            entry_lookup.get(&full.to_ascii_lowercase())
+                                        {
+                                            return Some(actual.clone());
+                                        }
+                                    }
+                                    if first_ws_target.is_none() {
+                                        first_ws_target =
+                                            entry_lookup.get(&full.to_ascii_lowercase()).cloned();
+                                    }
+                                }
+                            }
+                        }
+                        Ok(Event::Eof) | Err(_) => break,
+                        _ => {}
+                    }
+                    buf.clear();
+                }
+                if first_ws_target.is_some() {
+                    return first_ws_target;
+                }
+            }
+        }
+    }
+
+    // Fallback: look for sheet1.xml, sheet.xml, or any xl/worksheets/*.xml entry
+    for candidate in ["xl/worksheets/sheet1.xml", "xl/worksheets/sheet.xml"] {
+        if let Some(actual) = entry_lookup.get(candidate) {
+            return Some(actual.clone());
+        }
+    }
+
+    let mut ws_entries: Vec<String> = entry_lookup
+        .iter()
+        .filter(|(k, _)| k.starts_with("xl/worksheets/") && k.ends_with(".xml"))
+        .map(|(_, v)| v.clone())
+        .collect();
+    ws_entries.sort();
+    ws_entries.into_iter().next()
+}
+
 pub fn parse_xlsx_bytes(bytes: &[u8]) -> Result<NativeSheetModel, String> {
     if bytes.is_empty() {
         return Ok(default_empty_sheet());
@@ -105,33 +201,51 @@ pub fn parse_xlsx_bytes(bytes: &[u8]) -> Result<NativeSheetModel, String> {
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Invalid XLSX zip: {}", e))?;
 
-    // 1. Parse shared strings if present
-    let mut shared_strings: Vec<String> = Vec::new();
-    if let Ok(mut ss_file) = archive.by_name("xl/sharedStrings.xml") {
-        let mut ss_xml = String::new();
-        if ss_file.read_to_string(&mut ss_xml).is_ok() {
-            shared_strings = parse_shared_strings(&ss_xml);
+    let mut entry_lookup: HashMap<String, String> = HashMap::new();
+    for i in 0..archive.len() {
+        if let Ok(file) = archive.by_index(i) {
+            let raw = file.name().to_string();
+            let norm = normalize_zip_path(&raw).to_ascii_lowercase();
+            entry_lookup.insert(norm, raw);
         }
     }
 
-    // 2. Find first worksheet XML
-    let mut sheet_name = String::from("Sheet1");
-    if let Ok(mut wb_file) = archive.by_name("xl/workbook.xml") {
-        let mut wb_xml = String::new();
-        if wb_file.read_to_string(&mut wb_xml).is_ok() {
-            if let Some(name) = parse_first_sheet_name(&wb_xml) {
-                sheet_name = name;
+    // 1. Parse shared strings if present (case-insensitive ZIP path lookup)
+    let mut shared_strings: Vec<String> = Vec::new();
+    if let Some(ss_actual) = entry_lookup.get("xl/sharedstrings.xml") {
+        if let Ok(mut ss_file) = archive.by_name(ss_actual) {
+            let mut ss_xml = String::new();
+            if ss_file.read_to_string(&mut ss_xml).is_ok() {
+                shared_strings = parse_shared_strings(&ss_xml);
             }
         }
     }
 
+    // 2. Parse first sheet name + relationship ID from workbook.xml
+    let mut sheet_name = String::from("Sheet1");
+    let mut first_rid: Option<String> = None;
+    if let Some(wb_actual) = entry_lookup.get("xl/workbook.xml") {
+        if let Ok(mut wb_file) = archive.by_name(wb_actual) {
+            let mut wb_xml = String::new();
+            if wb_file.read_to_string(&mut wb_xml).is_ok() {
+                if let Some((name, rid)) = parse_first_sheet_info(&wb_xml) {
+                    sheet_name = name;
+                    first_rid = rid;
+                }
+            }
+        }
+    }
+
+    let ws_path = resolve_first_worksheet_path(&mut archive, &entry_lookup, first_rid.as_deref())
+        .ok_or_else(|| "Missing worksheet XML inside XLSX archive".to_string())?;
+
     let mut sheet_xml = String::new();
     {
         let mut ws = archive
-            .by_name("xl/worksheets/sheet1.xml")
-            .map_err(|e| format!("Missing xl/worksheets/sheet1.xml: {}", e))?;
+            .by_name(&ws_path)
+            .map_err(|e| format!("Missing {}: {}", ws_path, e))?;
         ws.read_to_string(&mut sheet_xml)
-            .map_err(|e| format!("Failed reading sheet1.xml: {}", e))?;
+            .map_err(|e| format!("Failed reading {}: {}", ws_path, e))?;
     }
 
     let mut rows = parse_worksheet_xml(&sheet_xml, &shared_strings)?;
@@ -164,6 +278,7 @@ fn parse_shared_strings(xml: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_si = false;
     let mut in_t = false;
+    let mut in_rph = false;
     let mut cur = String::new();
 
     loop {
@@ -171,18 +286,26 @@ fn parse_shared_strings(xml: &str) -> Vec<String> {
             Ok(Event::Start(ref e)) => match e.local_name().as_ref() {
                 b"si" => {
                     in_si = true;
+                    in_rph = false;
                     cur.clear();
                 }
-                b"t" if in_si => in_t = true,
+                b"rPh" if in_si => in_rph = true,
+                b"t" if in_si && !in_rph => in_t = true,
                 _ => {}
             },
-            Ok(Event::Text(e)) if in_si && in_t => {
+            Ok(Event::Text(e)) if in_si && in_t && !in_rph => {
                 if let Ok(txt) = e.unescape() {
                     cur.push_str(&txt);
                 }
             }
+            Ok(Event::CData(e)) if in_si && in_t && !in_rph => {
+                if let Ok(txt) = std::str::from_utf8(e.as_ref()) {
+                    cur.push_str(txt);
+                }
+            }
             Ok(Event::End(ref e)) => match e.local_name().as_ref() {
                 b"t" => in_t = false,
+                b"rPh" => in_rph = false,
                 b"si" if in_si => {
                     in_si = false;
                     out.push(cur.clone());
@@ -197,19 +320,32 @@ fn parse_shared_strings(xml: &str) -> Vec<String> {
     out
 }
 
-fn parse_first_sheet_name(xml: &str) -> Option<String> {
+fn parse_first_sheet_info(xml: &str) -> Option<(String, Option<String>)> {
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
                 if e.local_name().as_ref() == b"sheet" {
+                    let mut name: Option<String> = None;
+                    let mut rid: Option<String> = None;
                     for attr in e.attributes().flatten() {
-                        if attr.key.local_name().as_ref() == b"name" {
-                            if let Ok(v) = attr.unescape_value() {
-                                return Some(v.into_owned());
+                        match attr.key.local_name().as_ref() {
+                            b"name" => {
+                                if let Ok(v) = attr.unescape_value() {
+                                    name = Some(v.into_owned());
+                                }
                             }
+                            b"id" if attr.key.as_ref() != b"id" => {
+                                if let Ok(v) = attr.unescape_value() {
+                                    rid = Some(v.into_owned());
+                                }
+                            }
+                            _ => {}
                         }
+                    }
+                    if let Some(n) = name {
+                        return Some((n, rid));
                     }
                 }
             }
@@ -278,6 +414,15 @@ fn parse_worksheet_xml(xml: &str, shared_strings: &[String]) -> Result<Vec<Vec<S
                     }
                 }
             }
+            Ok(Event::CData(e)) => {
+                if let Ok(txt) = std::str::from_utf8(e.as_ref()) {
+                    if in_f {
+                        cur_formula.push_str(txt);
+                    } else if in_v || in_t {
+                        cur_val.push_str(txt);
+                    }
+                }
+            }
             Ok(Event::End(ref e)) => match e.local_name().as_ref() {
                 b"v" => in_v = false,
                 b"t" => in_t = false,
@@ -294,6 +439,12 @@ fn parse_worksheet_xml(xml: &str, shared_strings: &[String]) -> Result<Vec<Vec<S
                                 .and_then(|idx| shared_strings.get(idx))
                                 .cloned()
                                 .unwrap_or_default()
+                        } else if cur_type == "b" {
+                            match cur_val.trim() {
+                                "1" => "TRUE".to_string(),
+                                "0" => "FALSE".to_string(),
+                                _ => cur_val.clone(),
+                            }
                         } else {
                             cur_val.clone()
                         };
