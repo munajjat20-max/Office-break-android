@@ -2,7 +2,10 @@
 
 ### Fixed
 - Saving: documents are identified by ID, so saving, autosave and export act on the right tab. Saves are written safely, never replace another document with the same name, and report failures. A tab closes only after its file is saved.
-- Autosave for Doc Break and Slide Break writes recovery copies after a pause in editing and when the app is paused. Spreadsheets are not covered.
+- Autosave writes recovery copies after a pause in editing and when the app is paused, for documents, spreadsheets and slides.
+- Eclipse Break workbooks have Save & Close, save to My documents, export (XLSX, PDF, CSV), sharing and printing, like the other editors.
+- Tapping a spreadsheet cell brings up the keyboard, and the Cut/Copy/Paste bar no longer covers the Close Tab dialog.
+- Phone editors are scaled to fit the screen, the top bar is level, and failed saves are reported.
 - The library list has a backup and is rebuilt from the files if damaged. Recovery lists each document.
 - Password protection is confirmed with a test save.
 - Pending "save to device" files survive the app being restarted while the file picker is open.

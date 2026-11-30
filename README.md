@@ -9,7 +9,7 @@ Office Break is an offline Android 3-in-1 office suite. **Doc Break** (WordCraft
 - No `INTERNET` permission.
 
 ## Known limits
-- Spreadsheets are not autosaved. Save a workbook with File, then Save As, inside Eclipse Break.
+- A cell that is still being typed is not in the recovery copy until it is entered.
 
 ## Building
 

@@ -283,7 +283,6 @@ pub enum HomeAction {
         kind: SuiteKind,
         ext: String,
     },
-    ShowEditor(SuiteKind),
     SendToApp {
         doc: LibraryDoc,
         bytes: Vec<u8>,
@@ -1411,12 +1410,6 @@ impl UnifiedHomeState {
                             keep_open = false;
                         }
 
-                        if share_doc.kind == SuiteKind::EclipseBreak {
-                            sw.add_space(10.0);
-                            sw.label(RichText::new("For PDF or printing, open the workbook and use the Eclipse Break File menu.").size(11.5).color(text_dim));
-                            return;
-                        }
-
                         sw.add_space(10.0);
 
                         // Card 2: PDF Document (.pdf) via SAF
@@ -1668,7 +1661,7 @@ impl UnifiedHomeState {
                             h.vertical(|v| {
                                 v.set_max_width(label_max_w);
                                 v.label(RichText::new("AutoSave Projects").strong().color(text_main));
-                                v.label(RichText::new("Keeps a recovery copy of edited documents and slides. Spreadsheets are not covered.").size(11.5).color(text_dim));
+                                v.label(RichText::new("Keeps a recovery copy of edited documents, spreadsheets and slides.").size(11.5).color(text_dim));
                             });
                             h.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                 if rt.checkbox(&mut self.options.autosave_projects, "").changed() {
@@ -2554,14 +2547,6 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |box_ui| {
-                if self.active_export_kind == SuiteKind::EclipseBreak {
-                    box_ui.label(RichText::new("Save, export and print workbooks from the File menu inside Eclipse Break. When you save an .xlsx file there, a copy is also kept in My documents.").color(text_main));
-                    box_ui.add_space(8.0);
-                    if box_ui.add(egui::Button::new(RichText::new("Open the spreadsheet").strong().color(Color32::WHITE)).fill(accent_blue)).clicked() {
-                        action = HomeAction::ShowEditor(SuiteKind::EclipseBreak);
-                    }
-                    return;
-                }
                 box_ui.horizontal_wrapped(|h| {
                     if h.add(egui::Button::new(RichText::new("Export PDF (*.pdf)").strong().color(Color32::WHITE)).fill(accent_blue)).clicked() {
                         action = HomeAction::ExportFormat {
@@ -2596,7 +2581,11 @@ impl UnifiedHomeState {
                         ("Plain Text (*.txt)", "txt"),
                         ("Page Image (*.png)", "png"),
                     ],
-                    SuiteKind::EclipseBreak => &[],
+                    SuiteKind::EclipseBreak => &[
+                        ("Excel Workbook (*.xlsx)", "xlsx"),
+                        ("PDF Document (*.pdf)", "pdf"),
+                        ("CSV, current sheet only (*.csv)", "csv"),
+                    ],
                     SuiteKind::SlideBreak => &[
                         ("PowerPoint Presentation (*.pptx)", "pptx"),
                         ("PDF Document (*.pdf)", "pdf"),

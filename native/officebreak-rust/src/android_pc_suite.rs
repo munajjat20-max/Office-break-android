@@ -233,6 +233,21 @@ fn work_root() -> PathBuf {
     android_saf_bridge::internal_data_dir().join("work")
 }
 
+/// GridCraft has no save queue, so the suite encodes the workbook itself.
+fn write_workbook(sheet: &mut SheetApp, path: &str) -> Result<(), String> {
+    if path.to_ascii_lowercase().ends_with(".pdf") {
+        sheet
+            .session
+            .execute("file.exportPdf", json!({ "path": path }))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    sheet.store_view_state();
+    let doc = sheet.session.active().ok_or("no workbook is open")?;
+    let bytes = gridcraft_engine::io::save_bytes(&doc.wb, path).map_err(|e| e.to_string())?;
+    write_staged(path, &bytes)
+}
+
 /// The one path a tab saves to for the library and recovery. An editor that
 /// remembers its last save path therefore keeps writing somewhere that is read.
 fn working_path(tab_id: u64, name: &str) -> PathBuf {
@@ -862,6 +877,8 @@ struct OfficeBreakPcSuite {
     flush_after_pause: bool,
     launch_started_at: Option<Instant>,
     applied_zoom: f32,
+    /// When to bring up the keyboard after a tap on a spreadsheet cell.
+    cell_keyboard_due: Option<Instant>,
 }
 
 impl OfficeBreakPcSuite {
@@ -911,6 +928,7 @@ impl OfficeBreakPcSuite {
             flush_after_pause: false,
             launch_started_at: Some(Instant::now()),
             applied_zoom: 1.0,
+            cell_keyboard_due: None,
         };
 
         if !show_home {
@@ -1262,8 +1280,17 @@ impl OfficeBreakPcSuite {
     }
 
     /// Asks the editor in `idx` to write a file at `path`; the extension picks the format.
-    fn send_write(&self, idx: usize, path: &str) {
-        let Some(tab) = self.tabs.get(idx) else { return };
+    /// Returns false when it already knows no file will arrive.
+    fn send_write(&mut self, idx: usize, path: &str) -> bool {
+        if let Some(TabEngine::Sheet(sheet, _, _)) = self.tabs.get_mut(idx).map(|t| &mut t.engine) {
+            let Err(err) = write_workbook(sheet, path) else { return true };
+            if let Ok(mut q) = staged_exports().lock() {
+                q.retain(|item| item.path != Path::new(path));
+            }
+            report_save_error(&clean_export_filename(path), &err);
+            return false;
+        }
+        let Some(tab) = self.tabs.get(idx) else { return false };
         let ext = storage::split_name(path).1.map(|e| e.to_ascii_lowercase()).unwrap_or_default();
         match &tab.engine {
             TabEngine::Word(_, _, _) => {
@@ -1281,19 +1308,38 @@ impl OfficeBreakPcSuite {
             }
             TabEngine::Sheet(_, _, _) => {}
         }
+        true
+    }
+
+    /// Enters a half-typed cell so that a save or export includes it.
+    fn finish_cell_edit(&mut self, idx: usize) -> bool {
+        if let Some(TabEngine::Sheet(sheet, _, _)) = self.tabs.get_mut(idx).map(|t| &mut t.engine) {
+            if !sheet.commit_edit(0, 0, false, false) {
+                self.notify("The cell being edited could not be entered. Fix it, then try again.");
+                return false;
+            }
+        }
+        true
     }
 
     fn request_export(&mut self, idx: usize, name: &str, delivery: ExportDelivery) {
+        if !self.finish_cell_edit(idx) {
+            return;
+        }
         let Some(tab) = self.tabs.get(idx) else { return };
         let path = allocate_staged_export(name, delivery, tab.id, true);
         self.send_write(idx, &path);
     }
 
     fn request_library_save(&mut self, idx: usize, close_after: bool, tag: String) {
-        let Some(tab) = self.tabs.get(idx) else { return };
-        if tab.kind == SuiteKind::EclipseBreak {
-            self.notify("To save a workbook, use File → Save As inside Eclipse Break.");
+        if !self.finish_cell_edit(idx) {
             return;
+        }
+        let Some(tab) = self.tabs.get_mut(idx) else { return };
+        // A CSV or ODS entry stays as it is; saving the workbook makes a new XLSX entry.
+        if tab.kind == SuiteKind::EclipseBreak && !tab.file_name().to_ascii_lowercase().ends_with(".xlsx") {
+            tab.title = format!("{}.xlsx", storage::split_name(&tab.title).0);
+            tab.doc_id = storage::unique_doc_id();
         }
         let name = tab.file_name();
         let path = working_path(tab.id, &name);
@@ -1304,22 +1350,37 @@ impl OfficeBreakPcSuite {
             tab.id,
             true,
         );
-        self.send_write(idx, &path.to_string_lossy());
-        self.tabs[idx].clock.mark_clean();
-        self.notify(format!("Saving \"{name}\"…"));
+        if self.send_write(idx, &path.to_string_lossy()) {
+            self.tabs[idx].clock.mark_clean();
+            self.notify(format!("Saving \"{name}\"…"));
+        }
     }
 
     fn request_snapshot(&mut self, idx: usize) {
-        let Some(tab) = self.tabs.get(idx) else { return };
-        // Workbooks have no snapshot support; a pending save already covers the rest.
-        if tab.kind == SuiteKind::EclipseBreak || has_pending_library_save(tab.id) {
+        let Some(tab) = self.tabs.get_mut(idx) else { return };
+        // A pending save already covers the work.
+        if has_pending_library_save(tab.id) {
             return;
         }
-        let name = tab.file_name();
+        let name = match &tab.engine {
+            TabEngine::Sheet(sheet, _, _) => {
+                if sheet.session.active().is_some_and(|doc| !doc.is_dirty()) {
+                    tab.clock.mark_clean();
+                    return;
+                }
+                // Only XLSX keeps formulas and every sheet.
+                format!("{}.xlsx", storage::split_name(&tab.title).0)
+            }
+            _ => tab.file_name(),
+        };
         let path = working_path(tab.id, &name);
         stage_export(path.clone(), &name, ExportDelivery::Recovery, tab.id, true);
-        self.send_write(idx, &path.to_string_lossy());
-        self.tabs[idx].clock.mark_clean();
+        let written = self.send_write(idx, &path.to_string_lossy());
+        let clock = &mut self.tabs[idx].clock;
+        clock.mark_clean();
+        if !written {
+            clock.note_edit(Instant::now());
+        }
     }
 
     fn run_autosave(&mut self, ctx: &egui::Context) {
@@ -1332,11 +1393,7 @@ impl OfficeBreakPcSuite {
                 self.request_snapshot(idx);
             }
         }
-        if self
-            .tabs
-            .iter()
-            .any(|t| t.kind != SuiteKind::EclipseBreak && t.clock.is_dirty())
-        {
+        if self.tabs.iter().any(|t| t.clock.is_dirty()) {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
@@ -1688,10 +1745,6 @@ impl OfficeBreakPcSuite {
         delivery: ExportDelivery,
         ctx: &egui::Context,
     ) {
-        if doc.kind == SuiteKind::EclipseBreak {
-            self.notify("Open the workbook and use the Eclipse Break File menu for PDF or printing.");
-            return;
-        }
         let stem = storage::split_name(&doc.name).0;
         let pdf_name = format!("{stem}.pdf");
         if let Some(idx) = self.tab_index_for_doc(&doc.id) {
@@ -1765,62 +1818,33 @@ impl OfficeBreakPcSuite {
             HomeAction::ImportFromSaf => {
                 self.launch_import_picker();
             }
-            HomeAction::ShowEditor(kind) => {
-                if let Some(idx) = self.require_target(kind) {
-                    self.show_tab(idx);
-                }
-            }
             HomeAction::ExportFormat { kind, ext } => {
                 if let Some(idx) = self.require_target(kind) {
-                    if kind == SuiteKind::EclipseBreak {
-                        self.show_tab(idx);
-                    } else {
-                        let title = self.tabs[idx].file_name();
-                        let name = format!("{}.{ext}", storage::split_name(&title).0);
-                        self.request_export(idx, &name, ExportDelivery::SaveToDevice);
-                        self.notify(format!("Exporting \"{name}\"…"));
-                    }
+                    let title = self.tabs[idx].file_name();
+                    let name = format!("{}.{ext}", storage::split_name(&title).0);
+                    self.request_export(idx, &name, ExportDelivery::SaveToDevice);
+                    self.notify(format!("Exporting \"{name}\"…"));
                 }
             }
             HomeAction::ShareNativeDoc { doc, bytes } => {
-                match self.tab_index_for_doc(&doc.id) {
-                    Some(idx) if doc.kind != SuiteKind::EclipseBreak => {
-                        self.request_export(idx, &doc.name, ExportDelivery::SaveToDevice);
-                        self.notify(format!("Saving \"{}\" via Android Files…", doc.name));
-                    }
-                    open => {
-                        if bytes.is_empty() {
-                            self.notify(format!("\"{}\" has no saved content yet.", doc.name));
-                        } else {
-                            if open.is_some() {
-                                self.notify("Using the last saved copy. Save the workbook first to include newer changes.");
-                            }
-                            if let Err(err) = android_saf_bridge::launch_save_picker(&doc.name, &bytes) {
-                                self.notify(format!("Save failed: {err}"));
-                            }
-                        }
-                    }
+                if let Some(idx) = self.tab_index_for_doc(&doc.id) {
+                    self.request_export(idx, &doc.name, ExportDelivery::SaveToDevice);
+                    self.notify(format!("Saving \"{}\" via Android Files…", doc.name));
+                } else if bytes.is_empty() {
+                    self.notify(format!("\"{}\" has no saved content yet.", doc.name));
+                } else if let Err(err) = android_saf_bridge::launch_save_picker(&doc.name, &bytes) {
+                    self.notify(format!("Save failed: {err}"));
                 }
             }
             HomeAction::SendToApp { doc, bytes } => {
                 let mime = mime_for_name(&doc.name);
-                match self.tab_index_for_doc(&doc.id) {
-                    Some(idx) if doc.kind != SuiteKind::EclipseBreak => {
-                        self.request_export(idx, &doc.name, ExportDelivery::ShareSheet(mime.into()));
-                        self.notify(format!("Preparing \"{}\"…", doc.name));
-                    }
-                    open => {
-                        if bytes.is_empty() {
-                            self.notify(format!("\"{}\" has no saved content yet.", doc.name));
-                        } else {
-                            if open.is_some() {
-                                self.notify("Sharing the last saved copy. Save the workbook first to include newer changes.");
-                            }
-                            if let Err(err) = android_saf_bridge::launch_share_file(&doc.name, mime, &bytes) {
-                                self.notify(format!("Sharing failed: {err}"));
-                            }
-                        }
-                    }
+                if let Some(idx) = self.tab_index_for_doc(&doc.id) {
+                    self.request_export(idx, &doc.name, ExportDelivery::ShareSheet(mime.into()));
+                    self.notify(format!("Preparing \"{}\"…", doc.name));
+                } else if bytes.is_empty() {
+                    self.notify(format!("\"{}\" has no saved content yet.", doc.name));
+                } else if let Err(err) = android_saf_bridge::launch_share_file(&doc.name, mime, &bytes) {
+                    self.notify(format!("Sharing failed: {err}"));
                 }
             }
             HomeAction::ShareLibraryDocAsPdf { doc, bytes } => {
@@ -1844,13 +1868,8 @@ impl OfficeBreakPcSuite {
             }
             HomeAction::SaveActiveToDevice(kind) => {
                 if let Some(idx) = self.require_target(kind) {
-                    if kind == SuiteKind::EclipseBreak {
-                        self.show_tab(idx);
-                        self.notify("Use File → Save As inside Eclipse Break.");
-                    } else {
-                        let name = self.tabs[idx].file_name();
-                        self.request_export(idx, &name, ExportDelivery::SaveToDevice);
-                    }
+                    let name = self.tabs[idx].file_name();
+                    self.request_export(idx, &name, ExportDelivery::SaveToDevice);
                 }
             }
             HomeAction::EncryptDoc(pw) => {
@@ -1966,6 +1985,36 @@ impl OfficeBreakPcSuite {
         }
         let (target_w, target_h) = self.home.options.phone_scale.target_dims();
         (os_w / target_w).min(os_h / target_h).clamp(0.46, 1.0)
+    }
+
+    /// GridCraft does not ask Android for the keyboard when a cell is tapped, so the suite does.
+    fn show_keyboard_for_cells(&mut self, ctx: &egui::Context) {
+        // Waits until the editor has finished closing the previous cell, which hides the keyboard.
+        const SETTLE: Duration = Duration::from_millis(150);
+        if self.touch_keyboard_locked || self.draw_mode_active || self.pending_close_tab_idx.is_some() {
+            self.cell_keyboard_due = None;
+            return;
+        }
+        let Some(TabEngine::Sheet(sheet, _, _)) = self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| &t.engine) else {
+            self.cell_keyboard_due = None;
+            return;
+        };
+        let cells = sheet.grid.cells_rect.filter(|_| sheet.dialog.is_none() && sheet.backstage.is_none());
+        let tapped = ctx.input(|i| {
+            i.pointer.primary_clicked()
+                && i.pointer.interact_pos().is_some_and(|p| cells.is_some_and(|c| c.contains(p)))
+        });
+        if tapped {
+            self.cell_keyboard_due = Some(Instant::now() + SETTLE);
+        }
+        match self.cell_keyboard_due {
+            Some(due) if Instant::now() >= due => {
+                self.cell_keyboard_due = None;
+                self.android_app.show_soft_input(true);
+            }
+            Some(_) => ctx.request_repaint_after(SETTLE),
+            None => {}
+        }
     }
 
     fn render_context_mini_bar(&mut self, ctx: &egui::Context) {
@@ -2563,6 +2612,11 @@ impl eframe::App for OfficeBreakPcSuite {
                 TabEngine::Sheet(s, _, _) => s.ui(ui),
                 TabEngine::Slide(d, _, _) => d.ui(ui),
             }
+            self.show_keyboard_for_cells(ui.ctx());
+            // The mini bar would cover the Close Tab dialog.
+            if self.pending_close_tab_idx.is_some() {
+                self.context_menu_pos = None;
+            }
             self.render_context_mini_bar(ui.ctx());
             self.render_editor_notice(ui.ctx(), bottom_pad);
         }
@@ -2570,7 +2624,6 @@ impl eframe::App for OfficeBreakPcSuite {
         if let Some(target_idx) = self.pending_close_tab_idx {
             if target_idx < self.tabs.len() {
                 let tab_title = self.tabs[target_idx].title.clone();
-                let tab_kind = self.tabs[target_idx].kind;
                 let max_w = (ui.ctx().content_rect().width() - 24.0).clamp(260.0, 380.0);
                 let mut do_save_close = false;
                 let mut do_discard_close = false;
@@ -2603,22 +2656,16 @@ impl eframe::App for OfficeBreakPcSuite {
                         w.add_space(6.0);
                         w.separator();
                         w.add_space(8.0);
-                        let note = if tab_kind == SuiteKind::EclipseBreak {
-                            format!("Close \"{tab_title}\"? Any unsaved changes in this workbook will be lost unless exported.")
-                        } else {
-                            format!("Save \"{tab_title}\" to My documents before closing?")
-                        };
+                        let note = format!("Save \"{tab_title}\" to My documents before closing?");
                         w.label(RichText::new(note).size(12.5).color(pal.text_dim));
                         w.add_space(12.0);
                         w.horizontal_wrapped(|h| {
-                            if tab_kind != SuiteKind::EclipseBreak {
-                                if h.add(
-                                    egui::Button::new(RichText::new("Save & Close").strong().color(Color32::WHITE))
-                                        .fill(pal.accent_blue)
-                                        .corner_radius(CornerRadius::same(8)),
-                                ).clicked() {
-                                    do_save_close = true;
-                                }
+                            if h.add(
+                                egui::Button::new(RichText::new("Save & Close").strong().color(Color32::WHITE))
+                                    .fill(pal.accent_blue)
+                                    .corner_radius(CornerRadius::same(8)),
+                            ).clicked() {
+                                do_save_close = true;
                             }
                             if h.add(
                                 egui::Button::new(RichText::new("Discard & Close").color(Color32::from_rgb(248, 113, 113)))
