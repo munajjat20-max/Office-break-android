@@ -2215,7 +2215,11 @@ impl eframe::App for OfficeBreakPcSuite {
                 let mut close_idx: Option<usize> = None;
                 let mut swap_pair: Option<(usize, usize)> = None;
 
-                bar.horizontal(|h| {
+                // The row height is fixed up front so every control is centred on one line.
+                let row_w = bar.available_width();
+                let row_h = (touch + 4.0).max(close_size.y + 8.0);
+                bar.allocate_ui_with_layout(vec2(row_w, row_h), Layout::left_to_right(Align::Center), |h| {
+                    h.set_min_height(row_h);
                     h.spacing_mut().item_spacing.x = if is_compact { 5.0 } else { 6.0 };
 
                     if is_phone && self.show_home {
@@ -2267,7 +2271,7 @@ impl eframe::App for OfficeBreakPcSuite {
                     let mid_w = (h.available_width() - right_reserve).max(48.0);
 
                     h.allocate_ui_with_layout(
-                        vec2(mid_w, (touch + 2.0).max(close_size.y + 10.0)),
+                        vec2(mid_w, row_h),
                         Layout::left_to_right(Align::Center),
                         |mid| {
                             ScrollArea::horizontal()
@@ -2275,6 +2279,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                 .max_width(mid_w)
                                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                                 .show(mid, |strip| {
+                                    strip.spacing_mut().interact_size.y = row_h - 2.0;
                                     strip.horizontal(|th| {
                                         th.spacing_mut().item_spacing.x = 6.0;
                                         if self.tabs.is_empty() {
@@ -2315,6 +2320,8 @@ impl eframe::App for OfficeBreakPcSuite {
                                                     .corner_radius(CornerRadius::same(16))
                                                     .inner_margin(Margin::symmetric(8, 3))
                                                     .show(th, |pill| {
+                                                        // Centre the title on the close button.
+                                                        pill.spacing_mut().interact_size.y = close_size.y;
                                                         pill.horizontal(|ph| {
                                                             ph.label(RichText::new(badge).strong().size(12.0).color(badge_col));
                                                             let max_chars = if is_compact { 10 } else { 14 };
