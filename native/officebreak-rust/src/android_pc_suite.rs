@@ -313,11 +313,33 @@ fn dialog_save_path(tab_id: u64, suggested_name: &str) -> String {
     })
 }
 
-fn write_download(tab_id: u64, name: &str, bytes: &[u8]) -> Result<(), String> {
-    match claim_pending(tab_id) {
-        Some(path) => fs::write(path, bytes).map_err(|e| e.to_string()),
-        None => android_saf_bridge::launch_save_picker(&clean_export_filename(name), bytes),
+/// Save failures from editor callbacks, which cannot show a message themselves.
+static SAVE_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn report_save_error(name: &str, err: &str) {
+    if let Ok(mut errors) = SAVE_ERRORS.lock() {
+        errors.push(format!("\"{name}\" was NOT saved: {err}"));
     }
+}
+
+/// Writes a staged file, leaving nothing behind on failure: a partial file
+/// would later be read back and saved as the document.
+fn write_staged(path: &str, bytes: &[u8]) -> Result<(), String> {
+    fs::write(path, bytes).map_err(|err| {
+        let _ = fs::remove_file(path);
+        err.to_string()
+    })
+}
+
+fn write_download(tab_id: u64, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let result = match claim_pending(tab_id) {
+        Some(path) => write_staged(&path, bytes),
+        None => android_saf_bridge::launch_save_picker(&clean_export_filename(name), bytes),
+    };
+    if let Err(err) = &result {
+        report_save_error(name, err);
+    }
+    result
 }
 
 fn has_pending_exports() -> bool {
@@ -621,8 +643,11 @@ fn build_grid_app(
     grid_services.download = Some(Box::new(move |name: &str, bytes: &[u8]| {
         // Staged so that the suite can keep a library copy of saved workbooks.
         let path = dialog_save_path(tab_id, name);
-        if fs::write(path, bytes).is_err() {
-            let _ = android_saf_bridge::launch_save_picker(&clean_export_filename(name), bytes);
+        if write_staged(&path, bytes).is_err() {
+            let fallback = android_saf_bridge::launch_save_picker(&clean_export_filename(name), bytes);
+            if let Err(err) = fallback {
+                report_save_error(name, &err);
+            }
         }
     }));
 
@@ -1349,6 +1374,10 @@ impl OfficeBreakPcSuite {
     }
 
     fn drain_staged_exports(&mut self, force: bool) {
+        let errors = SAVE_ERRORS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        for error in errors {
+            self.notify(error);
+        }
         self.adopt_editor_saves();
         for outcome in collect_exports(force) {
             match outcome {
