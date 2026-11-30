@@ -126,6 +126,9 @@ pub struct LibraryDoc {
     pub size_bytes: u64,
     #[serde(default)]
     pub file_rel: String,
+    /// Name of this document's latest copy in the user's save folder.
+    #[serde(default)]
+    pub folder_name: String,
 }
 
 fn default_tag() -> String {
@@ -194,6 +197,9 @@ pub struct SuiteOptions {
     pub silica_tier: SilicaTier,
     #[serde(default)]
     pub phone_scale: PhoneScalePreset,
+    /// The user has answered the offer to choose a save folder.
+    #[serde(default)]
+    pub save_folder_prompted: bool,
 }
 
 impl Default for SuiteOptions {
@@ -212,6 +218,7 @@ impl Default for SuiteOptions {
             reduce_motion: false,
             silica_tier: SilicaTier::Frost,
             phone_scale: PhoneScalePreset::Auto,
+            save_folder_prompted: false,
         }
     }
 }
@@ -362,6 +369,8 @@ pub struct UnifiedHomeState {
     last_status_banner: Option<String>,
     status_banner_shown_at: Option<Instant>,
     pub sidebar_open_compact: bool,
+    /// A save folder panel is open, set by the suite.
+    pub folder_panel_open: bool,
     pub data_dir: PathBuf,
 }
 
@@ -425,6 +434,7 @@ impl UnifiedHomeState {
             last_status_banner: None,
             status_banner_shown_at: None,
             sidebar_open_compact: false,
+            folder_panel_open: false,
             data_dir,
         };
         if damaged {
@@ -461,6 +471,7 @@ impl UnifiedHomeState {
                 modified_epoch,
                 size_bytes: meta.len(),
                 file_rel: rel,
+                folder_name: String::new(),
             });
         }
     }
@@ -581,6 +592,7 @@ impl UnifiedHomeState {
                 modified_epoch: now,
                 size_bytes: bytes.len() as u64,
                 file_rel: rel.clone(),
+                folder_name: String::new(),
             });
         }
         if !self.save_index() {
@@ -592,6 +604,20 @@ impl UnifiedHomeState {
             let _ = fs::remove_file(self.data_dir.join(&old_rel));
         }
         Ok(stored_name)
+    }
+
+    pub fn folder_file_name(&self, doc_id: &str) -> Option<String> {
+        self.docs
+            .iter()
+            .find(|d| d.id == doc_id && !d.folder_name.is_empty())
+            .map(|d| d.folder_name.clone())
+    }
+
+    pub fn set_folder_file_name(&mut self, doc_id: &str, name: &str) {
+        if let Some(doc) = self.docs.iter_mut().find(|d| d.id == doc_id) {
+            doc.folder_name = name.to_string();
+            self.save_index();
+        }
     }
 
     /// Adds an imported file without ever replacing a different document.
@@ -725,7 +751,7 @@ impl UnifiedHomeState {
         SilicaPalette::from_tier(self.effective_silica_tier()).modal_frame(GlassMotion::default())
     }
 
-    fn apply_dark_hub_visuals(ui: &mut Ui) {
+    pub(crate) fn apply_dark_hub_visuals(ui: &mut Ui) {
         let mut vis = Visuals::dark();
         vis.panel_fill = Color32::from_rgb(10, 15, 28);
         vis.window_fill = Color32::from_rgb(17, 24, 39);
@@ -1192,7 +1218,7 @@ impl UnifiedHomeState {
                 });
         }
 
-        let any_modal_open = !self.options.accepted_terms_v1 || self.has_open_modal();
+        let any_modal_open = !self.options.accepted_terms_v1 || self.has_open_modal() || self.folder_panel_open;
         molten_silica::render_modal_blocker(ui.ctx(), any_modal_open, self.options.modal_dim_backdrop, tier, self.options.reduce_motion);
 
         // First-run Terms & Conditions and Open-Source Licenses Agreement (shown once)
@@ -1673,6 +1699,27 @@ impl UnifiedHomeState {
                         s.separator();
                         s.add_space(10.0);
 
+                        let folder = android_saf_bridge::save_folder_name();
+                        s.label(RichText::new("Save Folder").strong().color(text_main));
+                        let folder_note = match &folder {
+                            Some(name) => format!("A copy of each save goes to {name}."),
+                            None => "Not chosen. Saves stay in My documents only.".to_string(),
+                        };
+                        s.label(RichText::new(folder_note).size(11.5).color(text_dim));
+                        s.add_space(6.0);
+                        s.horizontal_wrapped(|h| {
+                            let label = if folder.is_some() { "Change folder" } else { "Choose folder" };
+                            if h.button(RichText::new(label).size(11.5).color(text_main)).clicked() {
+                                android_saf_bridge::launch_folder_picker();
+                            }
+                            if folder.is_some() && h.button(RichText::new("Stop copying").size(11.5).color(text_dim)).clicked() {
+                                android_saf_bridge::clear_save_folder();
+                            }
+                        });
+                        s.add_space(10.0);
+                        s.separator();
+                        s.add_space(10.0);
+
                         if is_narrow {
                             s.label(RichText::new("Molten Silica Quality").strong().color(text_main));
                             s.label(RichText::new("Choose glass tier: Solid, Clear, Frost, or Lens.").size(11.5).color(text_dim));
@@ -2090,6 +2137,7 @@ impl UnifiedHomeState {
                         self.docs.iter().any(|d| d.id != id && d.name.eq_ignore_ascii_case(candidate))
                     });
                     self.docs[index].name = name.clone();
+                    self.docs[index].folder_name.clear();
                     self.save_index();
                     action = HomeAction::DocRenamed { id: id.clone(), name };
                 }

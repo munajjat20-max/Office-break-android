@@ -12,6 +12,9 @@
 - Copy to the Android clipboard, "Send to another app", font import and removal, and the terms screen.
 - Large files are streamed with a limit based on free memory. System fonts load in the background, the Home animation stops when idle, and phone controls and screen insets are adjusted.
 
+### Added
+- After the terms are accepted, a Molten Silica panel offers to choose a save folder (also in Settings). Each save to My documents is copied there; if the file already exists you can overwrite it, save under your own file name, or cancel.
+
 ### Changed
 - Debug builds use the application ID suffix `.debug`; the committed debug keystore is gone.
 - Files from `file://` links are no longer accepted.

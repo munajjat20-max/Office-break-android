@@ -35,6 +35,10 @@ object OfficeBreakFiles {
         }
     }
 
+    /** What to call a chosen folder: its path on the device's own storage, otherwise its name. */
+    fun folderLabel(documentId: String, displayName: String?): String =
+        documentId.substringAfter("primary:", "").ifEmpty { displayName?.ifBlank { null } ?: "your folder" }
+
     fun isPdf(name: String, header: ByteArray): Boolean =
         name.lowercase(Locale.ROOT).endsWith(".pdf") ||
             (header.size >= 5 && String(header, 0, 5, Charsets.US_ASCII) == "%PDF-")

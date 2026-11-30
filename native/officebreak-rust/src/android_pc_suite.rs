@@ -33,6 +33,7 @@ use crate::android_saf_bridge::{
 };
 use crate::molten_gpu;
 use crate::molten_silica::{self, SilicaPalette};
+use crate::save_folder::{self, FolderCopies, IntroChoice};
 use crate::storage::{self, SnapshotClock};
 use crate::unified_home::{
     kind_for_extension, AppThemeChoice, HomeAction, HomeSection, LibraryDoc, SuiteKind, UnifiedHomeState,
@@ -879,6 +880,7 @@ struct OfficeBreakPcSuite {
     applied_zoom: f32,
     /// When to bring up the keyboard after a tap on a spreadsheet cell.
     cell_keyboard_due: Option<Instant>,
+    folder_copies: FolderCopies,
 }
 
 impl OfficeBreakPcSuite {
@@ -929,6 +931,7 @@ impl OfficeBreakPcSuite {
             launch_started_at: Some(Instant::now()),
             applied_zoom: 1.0,
             cell_keyboard_due: None,
+            folder_copies: FolderCopies::default(),
         };
 
         if !show_home {
@@ -989,6 +992,24 @@ impl OfficeBreakPcSuite {
     fn active_tab_mut(&mut self) -> Option<&mut OpenTab> {
         let idx = self.active_tab_idx?;
         self.tabs.get_mut(idx)
+    }
+
+    /// The one-time offer to choose a save folder, after the terms are accepted.
+    fn folder_intro_open(&self) -> bool {
+        self.launch_started_at.is_none()
+            && self.home.options.accepted_terms_v1
+            && !self.home.options.save_folder_prompted
+            && !self.home.has_open_modal()
+            && android_saf_bridge::save_folder_name().is_none()
+    }
+
+    fn folder_panel_open(&self) -> bool {
+        self.folder_intro_open() || self.folder_copies.asking()
+    }
+
+    fn mark_folder_prompted(&mut self) {
+        self.home.options.save_folder_prompted = true;
+        self.home.save_options();
     }
 
     fn notify(&mut self, message: impl Into<String>) {
@@ -1484,6 +1505,7 @@ impl OfficeBreakPcSuite {
                             if close_after && !self.tabs[idx].clock.is_dirty() {
                                 self.close_tab(idx);
                             }
+                            self.folder_copies.start(&mut self.home, &doc_id, &stored, bytes);
                         }
                     }
                     Err(err) => {
@@ -1556,6 +1578,14 @@ impl OfficeBreakPcSuite {
     }
 
     fn handle_back_pressed(&mut self) {
+        if self.folder_copies.asking() {
+            self.folder_copies.back(&mut self.home);
+            return;
+        }
+        if self.folder_intro_open() {
+            self.mark_folder_prompted();
+            return;
+        }
         // Priority: (1) modals -> (2) compact tools / drawer -> (3) context mini-bar -> (4) Draw Mode -> (5) Editor -> Home
         if self.pending_close_tab_idx.is_some() {
             self.pending_close_tab_idx = None;
@@ -1604,6 +1634,9 @@ impl OfficeBreakPcSuite {
                 continue;
             }
             match ev {
+                NativeBridgeEvent::FolderSave { req_id, status, detail } => {
+                    self.folder_copies.finished(&mut self.home, req_id, status, &detail);
+                }
                 NativeBridgeEvent::BackPressed => {
                     self.handle_back_pressed();
                 }
@@ -2145,6 +2178,7 @@ impl eframe::App for OfficeBreakPcSuite {
 
         // Keep Android Back priority flag synchronized without blocking UI thread
         let can_consume_back = self.pending_close_tab_idx.is_some()
+            || self.folder_panel_open()
             || self.home.has_open_modal()
             || self.show_compact_tools
             || self.home.sidebar_open_compact
@@ -2182,7 +2216,8 @@ impl eframe::App for OfficeBreakPcSuite {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Scale first, so gestures and the editors all see the same coordinates.
         self.applied_zoom = scale_raw_input(raw, self.desired_ui_scale());
-        if !self.show_home {
+        // A save folder panel takes all input, so typing a name cannot reach the document.
+        if !self.show_home && !self.folder_panel_open() {
             if let Some(factor) = self.pending_canvas_zoom.take() {
                 raw.events.push(Event::Zoom(factor));
             }
@@ -2218,7 +2253,12 @@ impl eframe::App for OfficeBreakPcSuite {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let zoom = self.applied_zoom.max(0.46);
-        if self.home.options.accepted_terms_v1 {
+        // A folder chosen in Settings also answers the one-time offer.
+        if !self.home.options.save_folder_prompted && android_saf_bridge::save_folder_name().is_some() {
+            self.mark_folder_prompted();
+        }
+        let folder_panel = self.folder_panel_open();
+        if self.home.options.accepted_terms_v1 && !folder_panel {
             self.handle_shortcuts(ui.ctx());
         }
         let top_inset_dp = android_saf_bridge::inset_top_dp().clamp(18, 64) as f32;
@@ -2238,7 +2278,7 @@ impl eframe::App for OfficeBreakPcSuite {
         let close_size = if is_phone { vec2(touch * 0.9, touch * 0.9) } else { vec2(22.0, 20.0) };
         let tier = self.home.effective_silica_tier();
         let pal = SilicaPalette::from_tier(tier);
-        if self.show_home {
+        if self.show_home || folder_panel {
             molten_silica::paint_ambient_backdrop(ui.ctx(), tier, self.home.options.reduce_motion);
         }
         let top_bg = pal.bg_topbar;
@@ -2596,7 +2636,7 @@ impl eframe::App for OfficeBreakPcSuite {
             }
         }
 
-        if self.touch_keyboard_locked && !self.show_home {
+        if self.touch_keyboard_locked && !self.show_home && !folder_panel {
             self.android_app.hide_soft_input(true);
         }
 
@@ -2604,8 +2644,14 @@ impl eframe::App for OfficeBreakPcSuite {
             self.show_home = true;
         }
         if self.show_home || self.active_tab_idx.is_none() {
+            self.home.folder_panel_open = folder_panel;
             let act = self.home.ui(ui);
             self.handle_home_action(act, ui.ctx());
+        } else if folder_panel {
+            // The editor is not drawn while a panel is up.
+            let tier = self.home.effective_silica_tier();
+            let options = &self.home.options;
+            molten_silica::render_modal_blocker(ui.ctx(), true, options.modal_dim_backdrop, tier, options.reduce_motion);
         } else if let Some(tab) = self.active_tab_mut() {
             match &mut tab.engine {
                 TabEngine::Word(w, _, _) => w.ui(ui),
@@ -2698,6 +2744,21 @@ impl eframe::App for OfficeBreakPcSuite {
                 }
             } else {
                 self.pending_close_tab_idx = None;
+            }
+        }
+
+        if self.folder_copies.asking() {
+            self.folder_copies.ui(ui.ctx(), &mut self.home, &self.android_app);
+        } else if self.folder_intro_open() {
+            let tier = self.home.effective_silica_tier();
+            match save_folder::intro_panel(ui.ctx(), tier, self.home.options.reduce_motion) {
+                Some(IntroChoice::NotNow) => {
+                    self.mark_folder_prompted();
+                    ui.ctx().request_repaint();
+                }
+                // The panel stays until a folder is chosen, so a cancelled picker returns to it.
+                Some(IntroChoice::Choose) => android_saf_bridge::launch_folder_picker(),
+                None => {}
             }
         }
 

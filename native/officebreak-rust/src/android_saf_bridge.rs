@@ -30,6 +30,12 @@ pub enum NativeBridgeEvent {
     SystemThemeChanged(bool),
     UserFontsChanged,
     AppPaused,
+    /// The answer to [`write_to_save_folder`].
+    FolderSave {
+        req_id: u64,
+        status: i32,
+        detail: String,
+    },
 }
 
 struct AndroidHost {
@@ -48,6 +54,8 @@ static SYSTEM_DARK_MODE: AtomicBool = AtomicBool::new(true);
 static SCREEN_W_DP: AtomicI32 = AtomicI32::new(0);
 static SCREEN_H_DP: AtomicI32 = AtomicI32::new(0);
 static WAKE: OnceLock<egui::Context> = OnceLock::new();
+/// Name of the folder the user picked for copies; empty when there is none.
+static SAVE_FOLDER: Mutex<String> = Mutex::new(String::new());
 
 fn queue() -> &'static Mutex<Vec<NativeBridgeEvent>> {
     EVENT_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
@@ -303,6 +311,102 @@ pub fn open_external_url(url: &str) {
         &[JValue::Object(&url_obj)],
     );
     let _ = env.exception_clear();
+}
+
+pub fn save_folder_name() -> Option<String> {
+    SAVE_FOLDER.lock().ok().map(|name| name.clone()).filter(|name| !name.is_empty())
+}
+
+fn call_activity(method: &str) {
+    let Some(host) = HOST.get() else { return };
+    let Ok(mut env) = host.vm.attach_current_thread() else { return };
+    if let Err(err) = env.call_method(host.activity.as_obj(), method, "()V", &[]) {
+        log::error!("{method} JNI error: {err}");
+        let _ = env.exception_clear();
+    }
+}
+
+pub fn launch_folder_picker() {
+    call_activity("launchFolderPicker");
+}
+
+pub fn clear_save_folder() {
+    call_activity("clearSaveFolder");
+}
+
+/// Writes `name` into the save folder. An existing file is replaced only with
+/// `overwrite`; the outcome arrives as [`NativeBridgeEvent::FolderSave`].
+pub fn write_to_save_folder(req_id: u64, name: &str, bytes: &[u8], overwrite: bool) -> Result<(), String> {
+    let host = HOST
+        .get()
+        .ok_or_else(|| "Android file bridge not initialized".to_string())?;
+    let mut env = host
+        .vm
+        .attach_current_thread()
+        .map_err(|e| format!("JNI attach failed: {e}"))?;
+    let j_name = env
+        .new_string(name)
+        .map_err(|e| format!("JNI string failed: {e}"))?;
+    let j_bytes = env.byte_array_from_slice(bytes).map_err(|e| {
+        let _ = env.exception_clear();
+        format!("JNI byte array failed: {e}")
+    })?;
+    let name_obj = JObject::from(j_name);
+    let bytes_obj = JObject::from(j_bytes);
+
+    let result = env
+        .call_method(
+            host.activity.as_obj(),
+            "writeToSaveFolder",
+            "(JLjava/lang/String;[BZ)V",
+            &[
+                JValue::Long(req_id as i64),
+                JValue::Object(&name_obj),
+                JValue::Object(&bytes_obj),
+                JValue::Bool(u8::from(overwrite)),
+            ],
+        )
+        .map(|_| ());
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+    // This thread stays attached to Java, so free the document copy here.
+    let _ = env.delete_local_ref(name_obj);
+    let _ = env.delete_local_ref(bytes_obj);
+    result.map_err(|e| format!("writeToSaveFolder JNI error: {e}"))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnSaveFolderChanged<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _this: JClass<'local>,
+    name: JString<'local>,
+) {
+    let folder: String = env.get_string(&name).map(String::from).unwrap_or_default();
+    if let Ok(mut current) = SAVE_FOLDER.lock() {
+        *current = folder;
+    }
+    wake_ui();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_nativeOnFolderSave<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _this: JClass<'local>,
+    req_id: jlong,
+    status: jint,
+    detail: JString<'local>,
+) {
+    let detail: String = env.get_string(&detail).map(String::from).unwrap_or_default();
+    push_event(NativeBridgeEvent::FolderSave {
+        req_id: req_id.max(0) as u64,
+        status,
+        detail,
+    });
 }
 
 pub fn drain_events() -> Vec<NativeBridgeEvent> {

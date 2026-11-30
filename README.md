@@ -5,6 +5,7 @@ Office Break is an offline Android 3-in-1 office suite. **Doc Break** (WordCraft
 ## Highlights
 - Native `egui` interface hosted by `OfficeBreakActivity` (`android.app.NativeActivity`).
 - Files open and save through Android's system file picker, including "Open with".
+- Optional save folder: each save to My documents is also copied to a folder you pick, and you choose whether to overwrite an existing file or save under another name.
 - 55 open-source fonts (`fonts/`, `FONTS-NOTICE.md`, `licenses/`).
 - No `INTERNET` permission.
 

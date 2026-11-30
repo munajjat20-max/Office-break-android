@@ -41,6 +41,13 @@ class OfficeBreakFilesTest {
     }
 
     @Test
+    fun folderLabelPrefersThePathOnDeviceStorage() {
+        assertEquals("Documents/Office Break", OfficeBreakFiles.folderLabel("primary:Documents/Office Break", "Office Break"))
+        assertEquals("Work", OfficeBreakFiles.folderLabel("1A2B-3C4D:Work", "Work"))
+        assertEquals("your folder", OfficeBreakFiles.folderLabel("1A2B-3C4D:", null))
+    }
+
+    @Test
     fun pdfIsRecognisedByNameOrContent() {
         assertTrue(OfficeBreakFiles.isPdf("a.PDF", ByteArray(0)))
         assertTrue(OfficeBreakFiles.isPdf("renamed.docx", "%PDF-".toByteArray()))

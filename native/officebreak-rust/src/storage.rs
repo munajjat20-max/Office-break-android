@@ -117,6 +117,30 @@ pub fn safe_file_name(name: &str) -> String {
     }
 }
 
+/// The file name for a copy in the user's folder: what was typed, without
+/// characters file systems reject, ending in the extension of `original`.
+/// `None` when nothing usable was typed.
+pub fn renamed_copy(typed: &str, original: &str) -> Option<String> {
+    let extension = split_name(original).1;
+    let cleaned: String = typed
+        .chars()
+        .map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c })
+        .collect();
+    let mut stem = cleaned.trim();
+    if let (shorter, Some(typed_extension)) = split_name(stem) {
+        if extension.is_some_and(|e| e.eq_ignore_ascii_case(typed_extension)) {
+            stem = shorter;
+        }
+    }
+    let stem = stem.trim_start_matches('.').trim_end_matches('.').trim();
+    if stem.is_empty() {
+        return None;
+    }
+    let suffix = extension.map(|e| format!(".{e}")).unwrap_or_default();
+    let stem = truncate_to_boundary(stem, MAX_NAME_BYTES.saturating_sub(suffix.len()));
+    Some(format!("{stem}{suffix}"))
+}
+
 /// Returns `desired`, or `Name (2).ext`, `Name (3).ext`... until `taken` says no.
 pub fn unique_name(desired: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(desired) {
@@ -303,6 +327,19 @@ mod tests {
 
     fn digits_only(s: &str) -> Option<String> {
         (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.to_string())
+    }
+
+    #[test]
+    fn folder_copy_names_keep_the_extension() {
+        assert_eq!(renamed_copy("Budget v2", "Budget.xlsx").as_deref(), Some("Budget v2.xlsx"));
+        assert_eq!(renamed_copy(" Budget.XLSX ", "Budget.xlsx").as_deref(), Some("Budget.xlsx"));
+        assert_eq!(renamed_copy("v1.5 notes", "a.docx").as_deref(), Some("v1.5 notes.docx"));
+        assert_eq!(renamed_copy("a/b: c?", "a.docx").as_deref(), Some("a_b_ c_.docx"));
+        assert_eq!(renamed_copy("Résumé, Ali's", "a.docx").as_deref(), Some("Résumé, Ali's.docx"));
+        assert_eq!(renamed_copy("   ", "a.docx"), None);
+        assert_eq!(renamed_copy("..", "a.docx"), None);
+        let long = renamed_copy(&"é".repeat(200), "a.pptx").unwrap();
+        assert!(long.len() <= MAX_NAME_BYTES && long.ends_with(".pptx"));
     }
 
     #[test]

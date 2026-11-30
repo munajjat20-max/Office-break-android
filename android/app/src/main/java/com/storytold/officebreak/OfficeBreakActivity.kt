@@ -45,6 +45,15 @@ class OfficeBreakActivity : NativeActivity() {
         private const val REQ_OPEN_DOCUMENT = 4101
         private const val REQ_CREATE_DOCUMENT = 4102
         private const val REQ_OPEN_FONTS = 4103
+        private const val REQ_OPEN_FOLDER = 4104
+        private const val FOLDER_PREFS = "save_folder"
+        private const val FOLDER_URI = "uri"
+        private const val FOLDER_ACCESS =
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // Results of writeToSaveFolder, matching save_folder.rs.
+        private const val FOLDER_SAVED = 0
+        private const val FOLDER_EXISTS = 1
+        private const val FOLDER_FAILED = 2
         private const val SAVE_PREFS = "save_picker"
         private const val SAVE_TOKEN = "token"
 
@@ -72,6 +81,8 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeOnUserFontsChanged()
     private external fun nativeOnAppPaused()
     private external fun nativeOnScreenMetricsChanged(widthDp: Int, heightDp: Int)
+    private external fun nativeOnSaveFolderChanged(name: String)
+    private external fun nativeOnFolderSave(reqId: Long, status: Int, detail: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The native library reads these variables as soon as it starts.
@@ -88,6 +99,7 @@ class OfficeBreakActivity : NativeActivity() {
             prepareUnifiedFontDirectory()
             copyLicenseTexts()
         }
+        ioExecutor.execute { reportSaveFolder() }
         setupWindowInsetsListener()
         setupBackNavigation()
         reportSystemTheme(resources.configuration)
@@ -468,6 +480,141 @@ class OfficeBreakActivity : NativeActivity() {
     }
 
     @Suppress("unused")
+    fun launchFolderPicker() {
+        runOnUiThread {
+            try {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(FOLDER_ACCESS or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_OPEN_FOLDER)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to launch folder picker", e)
+                showToast("Could not open the folder picker: ${e.message}")
+            }
+        }
+    }
+
+    @Suppress("unused")
+    fun clearSaveFolder() {
+        ioExecutor.execute {
+            savedFolder()?.let { releaseFolder(it) }
+            folderPrefs().edit().remove(FOLDER_URI).apply()
+            reportSaveFolder()
+        }
+    }
+
+    /** Writes a copy into the chosen folder. An existing file is replaced only with [overwrite]. */
+    @Suppress("unused")
+    fun writeToSaveFolder(reqId: Long, name: String, bytes: ByteArray, overwrite: Boolean) {
+        ioExecutor.execute {
+            var created: Uri? = null
+            try {
+                val tree = savedFolder()
+                    ?: throw IllegalStateException("Access to the folder was lost. Choose it again in Settings.")
+                val existing = findInFolder(tree, name)
+                if (existing != null && !overwrite) {
+                    nativeOnFolderSave(reqId, FOLDER_EXISTS, name)
+                    return@execute
+                }
+                val target = existing ?: DocumentsContract.createDocument(
+                    contentResolver,
+                    DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
+                    OfficeBreakFileRouter.mimeForFilename(name),
+                    name
+                )?.also { created = it }
+                    ?: throw IllegalStateException("The file could not be created.")
+                val output = contentResolver.openOutputStream(target, "wt")
+                    ?: throw IllegalStateException("The file could not be opened.")
+                output.use {
+                    it.write(bytes)
+                    it.flush()
+                }
+                // The storage app may have adjusted the name.
+                nativeOnFolderSave(reqId, FOLDER_SAVED, queryDisplayName(target) ?: name)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed writing to the save folder", e)
+                // Do not leave a partial new file behind.
+                created?.let {
+                    try {
+                        DocumentsContract.deleteDocument(contentResolver, it)
+                    } catch (cleanup: Exception) {
+                        Log.w(TAG, "Could not remove partial file", cleanup)
+                    }
+                }
+                nativeOnFolderSave(reqId, FOLDER_FAILED, e.message ?: "The folder could not be written.")
+            }
+        }
+    }
+
+    private fun onFolderChosen(uri: Uri) {
+        ioExecutor.execute {
+            try {
+                contentResolver.takePersistableUriPermission(uri, FOLDER_ACCESS)
+                val previous = savedFolder()
+                folderPrefs().edit().putString(FOLDER_URI, uri.toString()).apply()
+                if (previous != null && previous != uri) releaseFolder(previous)
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not keep access to the folder", e)
+                showToast("Office Break could not keep access to that folder.")
+            }
+            reportSaveFolder()
+        }
+    }
+
+    private fun folderPrefs() = getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
+
+    /** The chosen folder, if Android still lets this app write to it. */
+    private fun savedFolder(): Uri? {
+        val uri = folderPrefs().getString(FOLDER_URI, null)?.let { Uri.parse(it) } ?: return null
+        return uri.takeIf { chosen ->
+            contentResolver.persistedUriPermissions.any { it.uri == chosen && it.isWritePermission }
+        }
+    }
+
+    private fun releaseFolder(uri: Uri) {
+        try {
+            contentResolver.releasePersistableUriPermission(uri, FOLDER_ACCESS)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Folder access was already gone", e)
+        }
+    }
+
+    private fun reportSaveFolder() {
+        val label = try {
+            savedFolder()?.let { tree ->
+                val id = DocumentsContract.getTreeDocumentId(tree)
+                val root = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                OfficeBreakFiles.folderLabel(id, queryDisplayName(root))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read the save folder", e)
+            null
+        }
+        nativeOnSaveFolderChanged(label ?: "")
+    }
+
+    private fun findInFolder(tree: Uri, name: String): Uri? {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        )
+        val cursor = contentResolver.query(children, columns, null, null, null)
+            ?: throw IllegalStateException("The folder could not be read.")
+        cursor.use {
+            while (it.moveToNext()) {
+                // Shared storage treats names that differ only in case as the same file.
+                if (name.equals(it.getString(1), ignoreCase = true)) {
+                    return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
+                }
+            }
+        }
+        return null
+    }
+
+    @Suppress("unused")
     fun getClipboardText(): String {
         return try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
@@ -577,6 +724,11 @@ class OfficeBreakActivity : NativeActivity() {
             }
 
             REQ_CREATE_DOCUMENT -> onSaveDestinationChosen(resultCode, data?.data)
+
+            REQ_OPEN_FOLDER -> {
+                val uri = data?.data
+                if (resultCode == Activity.RESULT_OK && uri != null) onFolderChosen(uri)
+            }
 
             REQ_OPEN_FONTS -> {
                 if (resultCode != Activity.RESULT_OK || data == null) return
