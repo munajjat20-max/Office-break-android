@@ -1927,6 +1927,18 @@ impl OfficeBreakPcSuite {
         }
     }
 
+    /// Phones get a smaller UI inside the editors so the desktop-style toolbars fit.
+    /// Home, and tablets (shortest side 600 dp or more), stay at 1.0.
+    fn desired_ui_scale(&self) -> f32 {
+        let (os_w, os_h) = android_saf_bridge::screen_size_dp();
+        let is_phone_device = os_w > 100.0 && os_h > 100.0 && os_w.min(os_h) < 600.0;
+        if self.show_home || self.active_tab_idx.is_none() || !is_phone_device {
+            return 1.0;
+        }
+        let (target_w, target_h) = self.home.options.phone_scale.target_dims();
+        (os_w / target_w).min(os_h / target_h).clamp(0.46, 1.0)
+    }
+
     fn render_context_mini_bar(&mut self, ctx: &egui::Context) {
         let Some(pos) = self.context_menu_pos else { return };
         let screen_w = ctx.content_rect().width().max(320.0);
@@ -2000,6 +2012,35 @@ impl OfficeBreakPcSuite {
     }
 }
 
+/// Shrinks the whole UI by changing the display density egui is told about.
+///
+/// The editors set egui's zoom factor themselves, which cancelled a zoom set here.
+/// Density is separate from that setting. Returns the scale that was applied.
+fn scale_raw_input(raw: &mut egui::RawInput, scale: f32) -> f32 {
+    let viewport_id = raw.viewport_id;
+    let Some(viewport) = raw.viewports.get_mut(&viewport_id) else {
+        return 1.0;
+    };
+    let native = viewport.native_pixels_per_point.unwrap_or(1.0);
+    viewport.native_pixels_per_point = Some(native * scale);
+
+    let unscale = |p: Pos2| pos2(p.x / scale, p.y / scale);
+    if let Some(rect) = raw.screen_rect.as_mut() {
+        *rect = egui::Rect::from_min_max(unscale(rect.min), unscale(rect.max));
+    }
+    for event in &mut raw.events {
+        match event {
+            Event::PointerMoved(pos) => *pos = unscale(*pos),
+            Event::PointerButton { pos, .. } | Event::Touch { pos, .. } => *pos = unscale(*pos),
+            Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => {
+                *delta = vec2(delta.x / scale, delta.y / scale);
+            }
+            _ => {}
+        }
+    }
+    scale
+}
+
 impl eframe::App for OfficeBreakPcSuite {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_bridge_events(ctx);
@@ -2019,21 +2060,9 @@ impl eframe::App for OfficeBreakPcSuite {
             self.context_menu_pos = Some(pos);
         }
 
-        // Phone-only adaptive viewport scaling using true Android OS displayMetrics (zero feedback loop!).
-        // Tablets (min(w, h) >= 600dp, e.g. OnePlus Pad 3) stay at 1.0 zoom 100% untouched.
-        let (os_w, os_h) = android_saf_bridge::screen_size_dp();
-        let is_phone_device = os_w > 100.0 && os_h > 100.0 && os_w.min(os_h) < 600.0;
-        let desired_zoom = if self.show_home || self.active_tab_idx.is_none() || !is_phone_device {
-            1.0
-        } else {
-            let (target_w, target_h) = self.home.options.phone_scale.target_dims();
-            let zx = os_w / target_w;
-            let zy = os_h / target_h;
-            zx.min(zy).clamp(0.46, 1.0)
-        };
-        if (self.applied_zoom - desired_zoom).abs() > 0.01 {
-            ctx.set_zoom_factor(desired_zoom);
-            self.applied_zoom = desired_zoom;
+        // Draw one more frame when the screen changes so the new scale is applied at once.
+        if (self.desired_ui_scale() - self.applied_zoom).abs() > 0.001 {
+            ctx.request_repaint();
         }
 
         // Keep Android Back priority flag synchronized without blocking UI thread
@@ -2073,6 +2102,8 @@ impl eframe::App for OfficeBreakPcSuite {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Scale first, so gestures and the editors all see the same coordinates.
+        self.applied_zoom = scale_raw_input(raw, self.desired_ui_scale());
         if !self.show_home {
             if let Some(factor) = self.pending_canvas_zoom.take() {
                 raw.events.push(Event::Zoom(factor));
