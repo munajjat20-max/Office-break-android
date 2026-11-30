@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Office Break v2.6.7 — Shared Font Library & Tofu Guard (F6)
+Office Break — Shared Font Library & Tofu Guard (F6)
 Verifies:
   1. fonts/manifest.json schema, file existence, and zero rogue/untracked font files in fonts/.
   2. Every manifest licenseFile exists in licenses/ and is non-empty.
@@ -11,6 +11,7 @@ Verifies:
   5. Alias integrity (every alias target exists in manifest, Aptos -> Carlito marked approximate).
   6. Native Rust `android_pc_suite.rs` registers all custom egui FontFamily::Name keys required
      by WordCraft, GridCraft, and DeckCraft.
+  7. License copies packaged in the app match the originals.
 """
 import json
 import os
@@ -22,6 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FONTS_DIR = ROOT / "fonts"
 MANIFEST_PATH = FONTS_DIR / "manifest.json"
 RUST_SUITE_PATH = ROOT / "native" / "officebreak-rust" / "src" / "android_pc_suite.rs"
+PACKAGED_LICENSES = ROOT / "android" / "app" / "src" / "main" / "assets" / "licenses"
+AGPL_TEXT = PACKAGED_LICENSES / "AGPL-3.0.txt"
 
 FORBIDDEN_INTERNAL_NAMES = {
     "arial",
@@ -162,6 +165,25 @@ def main() -> int:
     else:
         errors.append(f"Missing {RUST_SUITE_PATH}")
 
+    # The license texts shipped inside the app must match the originals
+    copy_list = PACKAGED_LICENSES / "copies.json"
+    if not copy_list.is_file():
+        errors.append(f"Missing {copy_list.relative_to(ROOT)}")
+    else:
+        for source, packaged in json.loads(copy_list.read_text(encoding="utf-8")).items():
+            original, copy = ROOT / source, PACKAGED_LICENSES / packaged
+            if not copy.is_file():
+                errors.append(f"Packaged license missing: {packaged}")
+            elif original.read_text(encoding="utf-8") != copy.read_text(encoding="utf-8"):
+                errors.append(f"Packaged license {packaged} differs from {source}; copy it again")
+
+    if any(e.get("license", "").startswith("AGPL") for e in fonts) and not AGPL_TEXT.is_file():
+        print(
+            "::warning::AGPL fonts are bundled without the license text. Save "
+            "https://www.gnu.org/licenses/agpl-3.0.txt as "
+            f"{AGPL_TEXT.relative_to(ROOT).as_posix()}"
+        )
+
     if errors:
         print("FONT CHECK FAILED:")
         for e in errors:
@@ -169,7 +191,7 @@ def main() -> int:
         return 1
 
     print(json.dumps({
-        "suite": "OfficeBreak_v2_6_7_Font_Audit",
+        "suite": "OfficeBreak_Font_Audit",
         "status": "PASS",
         "fontsChecked": checked_count,
         "families": sorted(families_present),

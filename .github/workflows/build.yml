@@ -8,48 +8,29 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  release:
-    name: Test, Lint & Signed Release APK
+  checks:
+    name: Tests and lint
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    defaults:
-      run:
-        working-directory: android
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout Upstream ArtCraft Rust Engines (WordCraft, GridCraft, DeckCraft)
-        working-directory: .
+      - name: Font and license audit
         run: |
-          mkdir -p native/upstream
-          rm -rf native/upstream/gridcraft native/upstream/wordcraft native/upstream/deckcraft
-          git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
-          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
-          python3 -c 'from pathlib import Path; p = Path("native/upstream/wordcraft/crates/doc/src/styles.rs"); p.write_text(p.read_text().replace("= \"Aptos\";", "= \"Carlito\";").replace("= \"Aptos Display\";", "= \"Inter\";"))'
-          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/deckcraft.git native/upstream/deckcraft
+          python3 -m pip install --quiet fonttools
+          python3 scripts/check_fonts.py
 
-      - name: Set up Rust Toolchain (Android Targets)
+      - name: Set up Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - name: Cache Rust Build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/officebreak-rust
-
-      - name: Install cargo-ndk
-        run: which cargo-ndk || cargo install cargo-ndk --locked
-
-      - name: Build Native Rust JNI Engine (All 3 ABIs)
-        working-directory: native/officebreak-rust
+      - name: Storage tests (documents, recovery, library index)
         run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../../android/app/src/main/jniLibs build --release
-          ls -lh ../../android/app/src/main/jniLibs/*/libofficebreak_native.so
+          rustc --edition 2021 --test native/officebreak-rust/src/storage.rs -o "$RUNNER_TEMP/storage-tests"
+          "$RUNNER_TEMP/storage-tests"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -62,89 +43,33 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Decode Release Keystore from Secret
-        env:
-          OB_KEYSTORE_B64: ${{ secrets.OB_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$OB_KEYSTORE_B64" ]; then
-            echo "$OB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenithal-release.p12"
-            echo "OB_KEYSTORE_PATH=$RUNNER_TEMP/zenithal-release.p12" >> $GITHUB_ENV
-          fi
+      - name: Android unit tests
+        working-directory: android
+        run: gradle testDebugUnitTest --stacktrace
 
-      - name: Run Font & Native Suite Audit
-        working-directory: .
-        run: |
-          python3 -m pip install --quiet fonttools
-          python3 scripts/check_fonts.py
+      - name: Android lint
+        working-directory: android
+        run: gradle lintDebug --stacktrace
 
-      - name: Run Unit Tests, Lint, and Assemble Release
-        env:
-          OB_KEYSTORE_PASSWORD: ${{ secrets.OB_KEYSTORE_PASSWORD }}
-          OB_KEY_ALIAS: ${{ secrets.OB_KEY_ALIAS || 'zenithal' }}
-          OB_KEY_PASSWORD: ${{ secrets.OB_KEY_PASSWORD }}
-        run: |
-          gradle testDebugUnitTest lint assembleRelease --stacktrace
-
-      - name: Verify APK Signature Certificate SHA-256
-        run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          if [ -f "$APK_PATH" ]; then
-            EXPECTED=$(tr -d '[:space:]' < ../signing/expected-cert-sha256.txt)
-            CERT_OUT=$("$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)/apksigner" verify --print-certs "$APK_PATH")
-            echo "$CERT_OUT"
-            ACTUAL=$(echo "$CERT_OUT" | grep -oE 'SHA-256 digest: [0-9a-fA-F]+' | head -n 1 | awk '{print tolower($3)}')
-            if [ "$ACTUAL" != "$EXPECTED" ]; then
-              echo "ERROR: APK certificate SHA-256 ($ACTUAL) does not match expected ($EXPECTED)"
-              exit 1
-            fi
-            VER=$(grep -oE 'versionName\s+"[^"]+"' app/build.gradle | head -n 1 | cut -d'"' -f2)
-            echo "APP_VERSION=$VER" >> $GITHUB_ENV
-            cp "$APK_PATH" "../OfficeBreak-v${VER}-Release.apk"
-          fi
-
-      - name: Upload Signed Release APK
-        if: always()
+      - name: Upload lint report
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: OfficeBreak-v${{ env.APP_VERSION }}-Release
-          path: OfficeBreak-v${{ env.APP_VERSION }}-Release.apk
-
-      - name: Publish GitHub Release (on v* tags)
-        if: startsWith(github.ref, 'refs/tags/v') && env.APP_VERSION != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          APK="../OfficeBreak-v${APP_VERSION}-Release.apk"
-          if [ -f "$APK" ]; then
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" "$APK" --clobber
-            else
-              gh release create "$TAG" "$APK" --title "Office Break ${TAG}" --generate-notes
-            fi
-          fi
+          name: lint-report
+          path: android/app/build/reports/
+          if-no-files-found: ignore
 
   debug:
-    name: Assemble Debug APK (Fast ARM64)
+    name: Debug APK (ARM64)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: android
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout Upstream ArtCraft Rust Engines (WordCraft, GridCraft, DeckCraft)
-        working-directory: .
-        run: |
-          mkdir -p native/upstream
-          rm -rf native/upstream/gridcraft native/upstream/wordcraft native/upstream/deckcraft
-          git clone --depth 1 --branch v0.19.1 https://github.com/storytold/gridcraft.git native/upstream/gridcraft
-          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/wordcraft.git native/upstream/wordcraft
-          python3 -c 'from pathlib import Path; p = Path("native/upstream/wordcraft/crates/doc/src/styles.rs"); p.write_text(p.read_text().replace("= \"Aptos\";", "= \"Carlito\";").replace("= \"Aptos Display\";", "= \"Inter\";"))'
-          git clone --depth 1 --branch v0.18.1 https://github.com/storytold/deckcraft.git native/upstream/deckcraft
+      - name: Fetch office engines
+        run: bash scripts/fetch_engines.sh
 
-      - name: Set up Rust Toolchain (ARM64 Fast Debug)
+      - name: Set up Rust Toolchain (ARM64)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -161,8 +86,19 @@ jobs:
         working-directory: native/officebreak-rust
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          cargo ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release
+          LOCKED=""
+          if [ -f Cargo.lock ]; then LOCKED="--locked"; fi
+          cargo ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release $LOCKED
           ls -lh ../../android/app/src/main/jniLibs/arm64-v8a/libofficebreak_native.so
+
+      - name: Record the exact dependency versions
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-versions
+          path: |
+            native/officebreak-rust/Cargo.lock
+            native/upstream/engine-revisions.txt
+          if-no-files-found: error
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -175,32 +111,162 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Decode Keystore from Secret (Consistent In-Place Updates)
+      - name: Decode optional debug keystore
         env:
-          OB_KEYSTORE_B64: ${{ secrets.OB_KEYSTORE_B64 }}
+          OB_DEBUG_KEYSTORE_B64: ${{ secrets.OB_DEBUG_KEYSTORE_B64 }}
         run: |
-          if [ -n "$OB_KEYSTORE_B64" ]; then
-            echo "$OB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenithal-release.p12"
-            echo "OB_KEYSTORE_PATH=$RUNNER_TEMP/zenithal-release.p12" >> $GITHUB_ENV
+          if [ -n "$OB_DEBUG_KEYSTORE_B64" ]; then
+            echo "$OB_DEBUG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            echo "OB_DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
           fi
 
       - name: Assemble Debug APK
+        working-directory: android
         env:
-          OB_KEYSTORE_PASSWORD: ${{ secrets.OB_KEYSTORE_PASSWORD }}
-          OB_KEY_ALIAS: ${{ secrets.OB_KEY_ALIAS || 'zenithal' }}
-          OB_KEY_PASSWORD: ${{ secrets.OB_KEY_PASSWORD }}
+          OB_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.OB_DEBUG_KEYSTORE_PASSWORD }}
         run: |
           gradle assembleDebug --stacktrace
-          VER=$(grep -oE 'versionName\s+"[^"]+"' app/build.gradle | head -n 1 | cut -d'"' -f2)
-          echo "APP_VERSION=$VER" >> $GITHUB_ENV
-          cp "app/build/outputs/apk/debug/app-debug.apk" "../OfficeBreak-v${VER}-Debug.apk"
-          CERT_OUT=$("$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)/apksigner" verify --print-certs "../OfficeBreak-v${VER}-Debug.apk")
-          echo "$CERT_OUT"
-          echo "Debug APKs are signed with the committed android/app/debug.keystore (stable cert, updates install in place)."
+          VER=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' ../native/officebreak-rust/Cargo.toml | head -n 1)
+          echo "APP_VERSION=$VER" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/debug/app-debug.apk "../OfficeBreak-v${VER}-Debug.apk"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: OfficeBreak-v${{ env.APP_VERSION }}-Debug
           path: OfficeBreak-v${{ env.APP_VERSION }}-Debug.apk
+          if-no-files-found: error
 
+  release:
+    name: Signed release APK
+    if: github.event_name != 'pull_request'
+    needs: [ checks, debug ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check version and signing secret
+        id: setup
+        env:
+          OB_KEYSTORE_B64: ${{ secrets.OB_KEYSTORE_B64 }}
+        run: |
+          VER=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' native/officebreak-rust/Cargo.toml | head -n 1)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$VER" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VER in Cargo.toml."
+            exit 1
+          fi
+          if [ -n "$OB_KEYSTORE_B64" ]; then
+            echo "$OB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zenithal-release.p12"
+            echo "OB_KEYSTORE_PATH=$RUNNER_TEMP/zenithal-release.p12" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::A release tag needs the OB_KEYSTORE_B64 secret."
+            exit 1
+          else
+            echo "::notice::No release signing secret, so no release APK was built. Use the debug APK for testing."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch office engines
+        if: steps.setup.outputs.signed == 'true'
+        run: bash scripts/fetch_engines.sh
+
+      - name: Set up Rust Toolchain (Android Targets)
+        if: steps.setup.outputs.signed == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust Build
+        if: steps.setup.outputs.signed == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/officebreak-rust
+
+      - name: Install cargo-ndk
+        if: steps.setup.outputs.signed == 'true'
+        run: which cargo-ndk || cargo install cargo-ndk --locked
+
+      - name: Build Native Rust JNI Engine (All 3 ABIs)
+        if: steps.setup.outputs.signed == 'true'
+        working-directory: native/officebreak-rust
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          LOCKED=""
+          if [ -f Cargo.lock ]; then LOCKED="--locked"; fi
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../../android/app/src/main/jniLibs build --release $LOCKED
+          ls -lh ../../android/app/src/main/jniLibs/*/libofficebreak_native.so
+
+      - name: Set up JDK 17
+        if: steps.setup.outputs.signed == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.11.1
+        if: steps.setup.outputs.signed == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Assemble Release
+        if: steps.setup.outputs.signed == 'true'
+        working-directory: android
+        env:
+          OB_KEYSTORE_PASSWORD: ${{ secrets.OB_KEYSTORE_PASSWORD }}
+          OB_KEY_ALIAS: ${{ secrets.OB_KEY_ALIAS || 'zenithal' }}
+          OB_KEY_PASSWORD: ${{ secrets.OB_KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify APK Signature Certificate SHA-256
+        if: steps.setup.outputs.signed == 'true'
+        env:
+          VER: ${{ steps.setup.outputs.version }}
+        run: |
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          EXPECTED=$(tr -d '[:space:]' < signing/expected-cert-sha256.txt)
+          CERT_OUT=$("$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --print-certs "$APK_PATH")
+          echo "$CERT_OUT"
+          ACTUAL=$(echo "$CERT_OUT" | grep -oE 'SHA-256 digest: [0-9a-fA-F]+' | head -n 1 | awk '{print tolower($3)}')
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "ERROR: APK certificate SHA-256 ($ACTUAL) does not match expected ($EXPECTED)"
+            exit 1
+          fi
+          cp "$APK_PATH" "OfficeBreak-v${VER}-Release.apk"
+
+      - name: Upload Signed Release APK
+        if: steps.setup.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: OfficeBreak-v${{ steps.setup.outputs.version }}-Release.apk
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ release ]
+    runs-on: ubuntu-latest
+    # The only job allowed to change the repository.
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified APK
+        uses: actions/download-artifact@v4
+        with:
+          name: release-apk
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" OfficeBreak-*-Release.apk --clobber
+          else
+            gh release create "$TAG" OfficeBreak-*-Release.apk --title "Office Break ${TAG}" --generate-notes
+          fi

@@ -13,7 +13,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.OfficeBreak.Splash">
 
-        <!-- Office Break v3.0.0: 100% Native Rust 3-in-1 PC Suite (WordCraft + GridCraft + DeckCraft on wgpu) -->
+        <!-- 100% native Rust 3-in-1 suite (WordCraft + GridCraft + DeckCraft on wgpu) -->
         <activity
             android:name=".OfficeBreakActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection"
@@ -38,9 +38,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.EDIT" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="application/msword" />
                 <data android:mimeType="application/vnd.oasis.opendocument.text" />

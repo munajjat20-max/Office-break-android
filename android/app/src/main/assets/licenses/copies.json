@@ -1,0 +1,16 @@
+{
+  "NOTICE.md": "NOTICE.md",
+  "FONTS-NOTICE.md": "FONTS-NOTICE.md",
+  "licenses/OFL-1.1.txt": "OFL-1.1.txt",
+  "licenses/AGPL-3.0-Font-Exception.txt": "URW-font-exception.txt",
+  "LICENSE-MIT": "OfficeBreak-MIT.txt",
+  "LICENSE-APACHE": "OfficeBreak-Apache-2.0.txt",
+  "WORDCRAFT-LICENSE-MIT": "WordCraft-MIT.txt",
+  "WORDCRAFT-LICENSE-APACHE": "WordCraft-Apache-2.0.txt",
+  "GRIDCRAFT-LICENSE-MIT": "GridCraft-MIT.txt",
+  "GRIDCRAFT-LICENSE-APACHE": "GridCraft-Apache-2.0.txt",
+  "GRIDCRAFT-NOTICE": "GridCraft-NOTICE.txt",
+  "DECKCRAFT-LICENSE-MIT": "DeckCraft-MIT.txt",
+  "DECKCRAFT-LICENSE-APACHE": "DeckCraft-Apache-2.0.txt",
+  "DECKCRAFT-NOTICE": "DeckCraft-NOTICE.txt"
+}

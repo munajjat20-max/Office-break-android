@@ -1,0 +1,6 @@
+# Office engines built into the app: name, release tag, commit.
+# Replace "-" with the commit printed by scripts/fetch_engines.sh after a build you trust.
+# The build then fails if a tag is ever moved to different code.
+wordcraft v0.18.1 -
+gridcraft v0.19.1 -
+deckcraft v0.18.1 -

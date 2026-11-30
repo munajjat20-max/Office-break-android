@@ -299,6 +299,39 @@ impl SilicaPalette {
     }
 }
 
+/// The backdrop stops drifting this long after the last touch or key, to save battery.
+const AMBIENT_ACTIVE_SECONDS: f64 = 6.0;
+
+#[derive(Clone, Copy)]
+struct AmbientClock {
+    phase: f64,
+    last_input: f64,
+    last_frame: f64,
+}
+
+thread_local! {
+    static AMBIENT_CLOCK: std::cell::Cell<Option<AmbientClock>> = const { std::cell::Cell::new(None) };
+}
+
+/// Advances the animation only while the user has been active recently. The
+/// accumulated phase means the orbs resume where they stopped.
+fn ambient_phase(ctx: &egui::Context) -> f32 {
+    let (now, active) = ctx.input(|i| (i.time, !i.events.is_empty() || i.pointer.any_down()));
+    AMBIENT_CLOCK.with(|cell| {
+        let mut clock = cell.get().unwrap_or(AmbientClock { phase: 0.0, last_input: now, last_frame: now });
+        if active {
+            clock.last_input = now;
+        }
+        if now - clock.last_input < AMBIENT_ACTIVE_SECONDS {
+            clock.phase += (now - clock.last_frame).clamp(0.0, 0.1);
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        clock.last_frame = now;
+        cell.set(Some(clock));
+        clock.phase as f32
+    })
+}
+
 /// Paints slowly drifting Molten Silica ambient light orbs behind translucent Home surfaces.
 /// Respects both `Solid` tier and `reduce_motion` (zero idle repaints when either is active).
 pub fn paint_ambient_backdrop(ctx: &egui::Context, tier: SilicaTier, reduce_motion: bool) {
@@ -309,12 +342,7 @@ pub fn paint_ambient_backdrop(ctx: &egui::Context, tier: SilicaTier, reduce_moti
         return;
     }
 
-    let t = if reduce_motion {
-        0.0
-    } else {
-        ctx.request_repaint_after(Duration::from_millis(33));
-        ctx.input(|i| i.time) as f32
-    };
+    let t = if reduce_motion { 0.0 } else { ambient_phase(ctx) };
 
     painter.rect_filled(rect, 0.0, Color32::from_rgb(7, 11, 22));
 

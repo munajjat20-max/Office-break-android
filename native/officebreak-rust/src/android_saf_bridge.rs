@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use android_activity::AndroidApp;
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 
@@ -47,9 +47,28 @@ static INSET_IME_DP: AtomicI32 = AtomicI32::new(0);
 static SYSTEM_DARK_MODE: AtomicBool = AtomicBool::new(true);
 static SCREEN_W_DP: AtomicI32 = AtomicI32::new(0);
 static SCREEN_H_DP: AtomicI32 = AtomicI32::new(0);
+static WAKE: OnceLock<egui::Context> = OnceLock::new();
 
 fn queue() -> &'static Mutex<Vec<NativeBridgeEvent>> {
     EVENT_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Lets events arriving from Java redraw an otherwise idle interface.
+pub fn set_wake_context(ctx: egui::Context) {
+    let _ = WAKE.set(ctx);
+}
+
+pub fn wake_ui() {
+    if let Some(ctx) = WAKE.get() {
+        ctx.request_repaint();
+    }
+}
+
+fn push_event(event: NativeBridgeEvent) {
+    if let Ok(mut q) = queue().lock() {
+        q.push(event);
+    }
+    wake_ui();
 }
 
 pub fn set_has_back_target(has_target: bool) {
@@ -302,26 +321,36 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     app_hint: jint,
     req_id: jlong,
     name: JString<'local>,
-    bytes: JByteArray<'local>,
+    path: JString<'local>,
 ) {
     let file_name: String = match env.get_string(&name) {
         Ok(s) => s.into(),
         Err(_) => "Document".to_string(),
     };
-    let file_bytes: Vec<u8> = match env.convert_byte_array(&bytes) {
-        Ok(b) => b,
+    let staged: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
         Err(err) => {
-            log::error!("nativeOnFileOpened: convert_byte_array failed: {err}");
+            log::error!("nativeOnFileOpened: unreadable path: {err}");
             return;
         }
     };
-    if let Ok(mut q) = queue().lock() {
-        q.push(NativeBridgeEvent::FileOpened {
+    // The Activity streamed the file into the app cache; it is read once here.
+    let read = std::fs::read(&staged);
+    let _ = std::fs::remove_file(&staged);
+    match read {
+        Ok(bytes) => push_event(NativeBridgeEvent::FileOpened {
             app_hint,
             req_id: req_id.max(0) as u64,
             name: file_name,
-            bytes: file_bytes,
-        });
+            bytes,
+        }),
+        Err(err) => {
+            log::error!("nativeOnFileOpened: read failed: {err}");
+            push_event(NativeBridgeEvent::FileCancelled {
+                app_hint,
+                req_id: req_id.max(0) as u64,
+            });
+        }
     }
 }
 
@@ -334,12 +363,10 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     app_hint: jint,
     req_id: jlong,
 ) {
-    if let Ok(mut q) = queue().lock() {
-        q.push(NativeBridgeEvent::FileCancelled {
-            app_hint,
-            req_id: req_id.max(0) as u64,
-        });
-    }
+    push_event(NativeBridgeEvent::FileCancelled {
+        app_hint,
+        req_id: req_id.max(0) as u64,
+    });
 }
 
 #[no_mangle]
@@ -350,9 +377,7 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     _this: JClass<'local>,
     app_hint: jint,
 ) {
-    if let Ok(mut q) = queue().lock() {
-        q.push(NativeBridgeEvent::SwitchApp(app_hint));
-    }
+    push_event(NativeBridgeEvent::SwitchApp(app_hint));
 }
 
 #[no_mangle]
@@ -363,9 +388,7 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     _this: JClass<'local>,
 ) -> jboolean {
     if HAS_BACK_TARGET.load(Ordering::Relaxed) {
-        if let Ok(mut q) = queue().lock() {
-            q.push(NativeBridgeEvent::BackPressed);
-        }
+        push_event(NativeBridgeEvent::BackPressed);
         JNI_TRUE
     } else {
         JNI_FALSE
@@ -385,6 +408,7 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     INSET_TOP_DP.store(top_dp, Ordering::Relaxed);
     INSET_BOTTOM_DP.store(bottom_dp, Ordering::Relaxed);
     INSET_IME_DP.store(ime_dp, Ordering::Relaxed);
+    wake_ui();
 }
 
 #[no_mangle]
@@ -397,9 +421,7 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
 ) {
     let dark = is_dark != JNI_FALSE;
     SYSTEM_DARK_MODE.store(dark, Ordering::Relaxed);
-    if let Ok(mut q) = queue().lock() {
-        q.push(NativeBridgeEvent::SystemThemeChanged(dark));
-    }
+    push_event(NativeBridgeEvent::SystemThemeChanged(dark));
 }
 
 #[no_mangle]
@@ -409,9 +431,7 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     _env: JNIEnv<'local>,
     _this: JClass<'local>,
 ) {
-    if let Ok(mut q) = queue().lock() {
-        q.push(NativeBridgeEvent::UserFontsChanged);
-    }
+    push_event(NativeBridgeEvent::UserFontsChanged);
 }
 
 #[no_mangle]
@@ -421,9 +441,7 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     _env: JNIEnv<'local>,
     _this: JClass<'local>,
 ) {
-    if let Ok(mut q) = queue().lock() {
-        q.push(NativeBridgeEvent::AppPaused);
-    }
+    push_event(NativeBridgeEvent::AppPaused);
 }
 
 #[no_mangle]

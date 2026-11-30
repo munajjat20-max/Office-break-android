@@ -1,13 +1,52 @@
-# Office Break v3.0.0 (Pure Native Rust Android Suite)
+# Office Break (native Rust Android suite)
 
-Office Break is a 100% native, 100% offline Android 3-in-1 PC-level office suite compiling **Doc Break** (`wordcraft-ui-egui v0.18.1`), **Eclipse Break** (`gridcraft-ui-egui v0.19.1`), and **Slide Break** (`deckcraft-ui-egui v0.18.1`) into a single native `wgpu` binary (`libofficebreak_native.so`) with zero WebView and zero WebGL.
+Office Break is an offline Android 3-in-1 office suite. **Doc Break** (WordCraft v0.18.1), **Eclipse Break** (GridCraft v0.19.1) and **Slide Break** (DeckCraft v0.18.1) are built into one native `wgpu` library, `libofficebreak_native.so`, with no WebView.
 
 ## Highlights
-- **100% Native Rust + `wgpu`:** Full PC-level ribbons, formulas, layout, and slide editing rendered natively via `OfficeBreakActivity` (`android.app.NativeActivity`).
-- **Native Android SAF File Open/Save & Open-With:** Direct JNI bridge (`android_saf_bridge.rs`) wired to WordCraft, GridCraft, and DeckCraft `Services` for `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.csv`, `.rtf`, `.md`, and images.
-- **Shared Open-Source Font Library:** 24 authentic open-source fonts in `fonts/` (`fonts/manifest.json`, `FONTS-NOTICE.md`, `licenses/`) embedded into a unified `egui::FontDefinitions` covering all 14 custom font families across all three engines.
-- **Zero `INTERNET` Permission:** Fully offline by design.
+- Native `egui` interface hosted by `OfficeBreakActivity` (`android.app.NativeActivity`).
+- Files open and save through Android's system file picker, including "Open with".
+- 55 open-source fonts (`fonts/`, `FONTS-NOTICE.md`, `licenses/`).
+- No `INTERNET` permission.
 
-## Verification
-- Font & Rust family audit: `python3 scripts/check_fonts.py`
-- Android unit tests & APK build: GitHub Actions `.github/workflows/build.yml` (`cargo-ndk` + `gradle testDebugUnitTest lint assembleRelease`)
+## Known limits
+- Spreadsheets are not autosaved. Save a workbook with File, then Save As, inside Eclipse Break.
+
+## Building
+
+Requires Rust with the Android targets, `cargo-ndk`, the Android NDK and SDK, JDK 17 and Gradle 8.11.1.
+
+```sh
+bash scripts/fetch_engines.sh
+(cd native/officebreak-rust && cargo ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release)
+(cd android && gradle assembleDebug)
+```
+
+The debug build installs as a separate app (`com.storytold.officebreak.molten.debug`).
+
+## Tests
+
+```sh
+python3 scripts/check_fonts.py        # needs fonttools
+rustc --edition 2021 --test native/officebreak-rust/src/storage.rs -o /tmp/storage-tests && /tmp/storage-tests
+(cd android && gradle testDebugUnitTest lintDebug)
+```
+
+## GitHub Actions (`.github/workflows/build.yml`)
+
+| Job | Runs on | Result |
+| --- | --- | --- |
+| Tests and lint | every run | font audit, storage tests, Android unit tests, lint |
+| Debug APK | every run | ARM64 debug APK, `Cargo.lock` and engine commits as artifacts |
+| Signed release APK | pushes and tags | needs the signing secret |
+| Publish GitHub Release | `v*` tags | attaches the verified APK |
+
+| Secret | Purpose |
+| --- | --- |
+| `OB_KEYSTORE_B64`, `OB_KEYSTORE_PASSWORD`, `OB_KEY_ALIAS`, `OB_KEY_PASSWORD` | Release signing. The certificate must match `signing/expected-cert-sha256.txt`. |
+| `OB_DEBUG_KEYSTORE_B64`, `OB_DEBUG_KEYSTORE_PASSWORD` | Optional. A private debug key (alias `androiddebugkey`) so each new debug APK installs over the last one. Without it, uninstall the previous debug app first. |
+
+## Releasing
+1. Set `version` in `native/officebreak-rust/Cargo.toml` (it also sets the Android version).
+2. After a successful build, commit `Cargo.lock` from the `build-versions` artifact and record the engine commits in `native/engines.pin`.
+3. Save the AGPL-3.0 text from <https://www.gnu.org/licenses/agpl-3.0.txt> as `android/app/src/main/assets/licenses/AGPL-3.0.txt`.
+4. Tag `v<version>` and push the tag.

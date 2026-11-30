@@ -1,20 +1,28 @@
-# THIRD-PARTY OPEN SOURCE NOTICES (`NOTICE.md`)
+# Third-party notices (`NOTICE.md`)
 
-**Office Break v2.6.2** (`com.storytold.officebreak`, maintained by **Zenithal**) integrates the following open-source WebAssembly engines and open-source font packages:
+Office Break (`com.storytold.officebreak.molten`, maintained by **Zenithal**) includes the components below. This file is a summary and not legal advice.
 
-## 1. WebAssembly Office Engines
-- **WordCraft (`0.18.1`)** — Powers **Doc Break** (`.docx`, `.doc`, `.odt`, `.rtf`, `.md`, `.txt` word processor). Licensed under MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
-- **GridCraft (`0.19.1`)** — Powers **Eclipse Break** (`.xlsx`, `.xls`, `.csv`, `.tsv`, `.ods` spreadsheet engine). Licensed under MIT OR Apache-2.0 (`GRIDCRAFT-LICENSE-MIT`, `GRIDCRAFT-LICENSE-APACHE`, `GRIDCRAFT-NOTICE`).
-- **DeckCraft (`0.18.1`)** — Powers **Slide Break** (`.pptx`, `.ppt`, `.odp` presentation engine). Licensed under MIT OR Apache-2.0 (`DECKCRAFT-LICENSE-MIT`, `DECKCRAFT-LICENSE-APACHE`, `DECKCRAFT-NOTICE`).
+## 1. Office engines
 
-## 2. Bundled Open-Source Fonts & License Texts
-Office Break ships open-source fonts under `fonts/` (and `fonts/OfficeBreak-Popular.ttc`). Some font files carry modified internal `name` table family strings so documents referencing common desktop font names render offline without missing-glyph boxes. Only the Liberation, Carlito, Caladea, Nimbus Sans (Helvetica), and P052 (Palatino) families are metric-compatible with their desktop counterparts; the remaining substitutes are visual fallbacks. See [`FONTS-NOTICE.md`](./FONTS-NOTICE.md) for the complete file-by-file inventory and metric-compatibility table (not legal advice):
+The engines are Rust libraries built from source into the app's native library. `native/engines.pin` records the versions used.
 
-- **SIL Open Font License 1.1 (`licenses/OFL-1.1.txt`)**: Liberation Sans, Liberation Serif, Liberation Mono, Carlito, Caladea, and Inter (including files mapped to Arial, Times New Roman, Courier New, Segoe UI, and Impact).
-- **Apache License 2.0 (`licenses/Apache-2.0.txt`)**: Roboto.
-- **GNU AGPL v3.0 with Font Exception (`licenses/AGPL-3.0-Font-Exception.txt`)**: URW++ Base35 fonts (C059, P052, URW Bookman, URW Gothic, Z003, and URW++ derivatives mapped to Helvetica, Palatino Linotype, Bookman Old Style, Georgia, Garamond, and Trebuchet MS).
-- **Bitstream Vera / DejaVu License (`licenses/Bitstream-Vera-DejaVu.txt`)**: DejaVu Sans and DejaVu Sans Mono derivatives (mapped to Consolas, Tahoma, and Verdana).
+| Engine | Used for | License | Files |
+| --- | --- | --- | --- |
+| WordCraft | Doc Break | MIT OR Apache-2.0 | `WORDCRAFT-LICENSE-MIT`, `WORDCRAFT-LICENSE-APACHE` |
+| GridCraft | Eclipse Break | MIT OR Apache-2.0 | `GRIDCRAFT-LICENSE-MIT`, `GRIDCRAFT-LICENSE-APACHE`, `GRIDCRAFT-NOTICE` |
+| DeckCraft | Slide Break | MIT OR Apache-2.0 | `DECKCRAFT-LICENSE-MIT`, `DECKCRAFT-LICENSE-APACHE`, `DECKCRAFT-NOTICE` |
 
-## Shared Font Library (v2.6.7)
+The build changes the default font names in WordCraft's `crates/doc/src/styles.rs` (Aptos to Carlito, Aptos Display to Inter).
 
-All bundled fonts are authentic open-source fonts indexed in `fonts/manifest.json` and documented with full license attributions and approximate-substitution disclosures in `FONTS-NOTICE.md` (license texts in `licenses/`). No Microsoft fonts and no name-rewritten font binaries are distributed.
+The native library also links other Rust crates (including egui, eframe, wgpu and winit) under their own licenses. `Cargo.lock` lists the exact versions of a build.
+
+## 2. Fonts
+
+See [`FONTS-NOTICE.md`](./FONTS-NOTICE.md) for the full list.
+
+- **SIL Open Font License 1.1** (`licenses/OFL-1.1.txt`): every bundled family except the URW fonts.
+- **GNU AGPL v3.0 with font exception** (`licenses/AGPL-3.0-Font-Exception.txt`): C059, P052, URW Bookman, URW Gothic, Z003.
+
+## 3. Office Break itself
+
+MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).

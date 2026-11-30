@@ -3,6 +3,17 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// The version lives in native/officebreak-rust/Cargo.toml so the app, the library and CI agree.
+def cargoToml = rootProject.file('../native/officebreak-rust/Cargo.toml').getText('UTF-8')
+def versionMatch = cargoToml =~ /(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"/
+if (!versionMatch.find()) {
+    throw new GradleException('No version = "x.y.z" line found in native/officebreak-rust/Cargo.toml')
+}
+def appVersionName = "${versionMatch.group(1)}.${versionMatch.group(2)}.${versionMatch.group(3)}"
+def appVersionCode = versionMatch.group(1).toInteger() * 10000 +
+    versionMatch.group(2).toInteger() * 100 +
+    versionMatch.group(3).toInteger()
+
 android {
     namespace 'com.storytold.officebreak'
     compileSdk 36
@@ -17,19 +28,22 @@ android {
         applicationId "com.storytold.officebreak.molten"
         minSdk 29
         targetSdk 36
-        versionCode 367
-        versionName "3.6.7"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        // Stable, committed debug key: every CI/local debug build carries the same
-        // certificate, so a new debug APK installs over the previous one.
+        // Debug builds use the machine's own Android debug key. Supply a private one
+        // through the environment so successive CI builds install over each other.
         debug {
-            storeFile file("debug.keystore")
-            storePassword "android"
-            keyAlias "androiddebugkey"
-            keyPassword "android"
+            def debugPath = System.getenv("OB_DEBUG_KEYSTORE_PATH")
+            if (debugPath) {
+                storeFile file(debugPath)
+                storePassword System.getenv("OB_DEBUG_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias System.getenv("OB_DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword System.getenv("OB_DEBUG_KEYSTORE_PASSWORD") ?: "android"
+            }
         }
         release {
             def ksPath = System.getenv("OB_KEYSTORE_PATH")
@@ -48,7 +62,8 @@ android {
     buildTypes {
         debug {
             debuggable true
-            signingConfig signingConfigs.debug
+            // A separate app, so a test build can never replace the released one.
+            applicationIdSuffix ".debug"
         }
         release {
             minifyEnabled false
@@ -73,7 +88,7 @@ android {
     }
 
     lint {
-        abortOnError false
+        abortOnError true
         checkReleaseBuilds true
     }
 }

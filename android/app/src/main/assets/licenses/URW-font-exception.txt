@@ -1,0 +1,24 @@
+GNU AFFERO GENERAL PUBLIC LICENSE Version 3, 19 November 2007
+WITH URW++ / GHOSTSCRIPT FONT EXCEPTION
+
+Applies to URW++ Design & Development Base35 Fonts (Copyright 2014 (URW)++ Design & Development):
+- C059-Bold.otf
+- C059-Roman.otf
+- P052-Bold.otf
+- P052-Roman.otf
+- URWBookman-Demi.otf
+- URWBookman-Light.otf
+- URWGothic-Book.otf
+- URWGothic-Demi.otf
+- Z003-MediumItalic.otf
+
+FONT EXCEPTION
+As a special exception, permission is granted to include these font programs in a
+document or application and to distribute documents or applications containing
+embedded or bundled copies of these fonts without subjecting the document or
+application itself to the GNU Affero General Public License, provided that this
+copyright notice, license notice, and font exception appear in all supporting
+documentation for the font files.
+
+The full text of the GNU Affero General Public License v3.0 (AGPL-3.0.txt) is published at:
+https://www.gnu.org/licenses/agpl-3.0.txt

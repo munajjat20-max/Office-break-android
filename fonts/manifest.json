@@ -105,8 +105,8 @@
       "style": "normal",
       "weight": 400,
       "file": "Caladea-Regular.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Crosextra Caladea (metric-compatible with Cambria)",
       "roles": [
         "serif",
@@ -121,8 +121,8 @@
       "style": "normal",
       "weight": 700,
       "file": "Caladea-Bold.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Crosextra Caladea (metric-compatible with Cambria)",
       "roles": [
         "serif-bold",
@@ -137,8 +137,8 @@
       "style": "italic",
       "weight": 400,
       "file": "Caladea-Italic.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Crosextra Caladea (metric-compatible with Cambria)",
       "roles": [
         "serif-italic"
@@ -228,8 +228,8 @@
       "style": "normal",
       "weight": 400,
       "file": "Roboto-Regular.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Roboto Fonts (https://github.com/googlefonts/roboto)",
       "roles": [
         "ui-fallback",
@@ -242,8 +242,8 @@
       "style": "normal",
       "weight": 700,
       "file": "Roboto-Bold.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Google Roboto Fonts (https://github.com/googlefonts/roboto)",
       "roles": [
         "ui-bold-fallback",
@@ -393,8 +393,8 @@
       "style": "normal",
       "weight": 400,
       "file": "OpenSans-Regular.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Open Sans by Steve Matteson (Google Fonts)",
       "roles": [
         "body",
@@ -407,8 +407,8 @@
       "style": "normal",
       "weight": 700,
       "file": "OpenSans-Bold.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Open Sans by Steve Matteson (Google Fonts)",
       "roles": [
         "body",
@@ -421,8 +421,8 @@
       "style": "italic",
       "weight": 400,
       "file": "OpenSans-Italic.ttf",
-      "license": "Apache-2.0",
-      "licenseFile": "licenses/Apache-2.0.txt",
+      "license": "OFL-1.1",
+      "licenseFile": "licenses/OFL-1.1.txt",
       "provenance": "Open Sans by Steve Matteson (Google Fonts)",
       "roles": [
         "body",

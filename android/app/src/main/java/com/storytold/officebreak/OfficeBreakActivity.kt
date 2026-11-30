@@ -1,9 +1,11 @@
 package com.storytold.officebreak
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.NativeActivity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -12,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
@@ -29,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -41,7 +45,8 @@ class OfficeBreakActivity : NativeActivity() {
         private const val REQ_OPEN_DOCUMENT = 4101
         private const val REQ_CREATE_DOCUMENT = 4102
         private const val REQ_OPEN_FONTS = 4103
-        const val MAX_FILE_BYTES = 512L * 1024L * 1024L
+        private const val SAVE_PREFS = "save_picker"
+        private const val SAVE_TOKEN = "token"
 
         init {
             System.loadLibrary("officebreak_native")
@@ -53,10 +58,12 @@ class OfficeBreakActivity : NativeActivity() {
 
     @Volatile private var pendingOpenAppHint: Int = -1
     @Volatile private var pendingOpenReqId: Long = 0L
-    @Volatile private var pendingSaveBytes: ByteArray? = null
-    @Volatile private var pendingSaveName: String = "Document.docx"
+    private val pendingSaves by lazy { PendingSaveStore(File(filesDir, "pending_saves")) }
+    private val writingSaves: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // Touched only on the UI thread. Deliberately not persisted: after a restart no picker is showing.
+    private var savePickerOpen = false
 
-    private external fun nativeOnFileOpened(appHint: Int, reqId: Long, name: String, bytes: ByteArray)
+    private external fun nativeOnFileOpened(appHint: Int, reqId: Long, name: String, path: String)
     private external fun nativeOnFileCancelled(appHint: Int, reqId: Long)
     private external fun nativeSwitchApp(appHint: Int)
     private external fun nativeOnBackPressed(): Boolean
@@ -67,8 +74,20 @@ class OfficeBreakActivity : NativeActivity() {
     private external fun nativeOnScreenMetricsChanged(widthDp: Int, heightDp: Int)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        prepareUnifiedFontDirectory()
+        // The native library reads these variables as soon as it starts.
+        setFontEnvironment()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            // A fresh start: no picker result can still arrive for older saves.
+            pendingSaves.clear()
+            getSharedPreferences(SAVE_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        }
+        File(cacheDir, "incoming").listFiles()?.forEach { it.delete() }
+        // Queued first, so fonts are in place before an incoming file is read.
+        ioExecutor.execute {
+            prepareUnifiedFontDirectory()
+            copyLicenseTexts()
+        }
         setupWindowInsetsListener()
         setupBackNavigation()
         reportSystemTheme(resources.configuration)
@@ -76,50 +95,88 @@ class OfficeBreakActivity : NativeActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun setFontEnvironment() {
+        try {
+            Os.setenv("HOME", filesDir.absolutePath, true)
+            Os.setenv("XDG_DATA_HOME", File(filesDir, ".local/share").absolutePath, true)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to set HOME/XDG_DATA_HOME env", e)
+        }
+    }
+
+    private fun bundledFontNames(): Set<String> =
+        (assets.list("") ?: emptyArray()).filter { OfficeBreakFiles.isFontName(it) }.toSet()
+
     private fun prepareUnifiedFontDirectory() {
         try {
-            val localShare = File(filesDir, ".local/share")
-            val fontsDir = File(localShare, "fonts")
-            if (!fontsDir.exists()) fontsDir.mkdirs()
+            val fontsDir = File(filesDir, ".local/share/fonts")
+            if (!fontsDir.isDirectory) fontsDir.mkdirs()
+            val userFontsDir = File(filesDir, "user_fonts")
+            val bundled = bundledFontNames()
+            if (bundled.isEmpty()) return
 
-            try {
-                Os.setenv("HOME", filesDir.absolutePath, true)
-                Os.setenv("XDG_DATA_HOME", localShare.absolutePath, true)
-            } catch (e: Exception) {
-                Log.w(TAG, "Unable to set HOME/XDG_DATA_HOME env", e)
-            }
+            // Earlier versions let an imported font take the file name of a bundled one.
+            userFontsDir.listFiles()
+                ?.filter { it.isFile && OfficeBreakFiles.shadowsBundledFont(it.name, bundled) }
+                ?.forEach { it.renameTo(File(userFontsDir, "user_${it.name}")) }
 
             val marker = File(fontsDir, ".version")
             val expected = BuildConfig.VERSION_CODE.toString()
-            if (!marker.exists() || marker.readText().trim() != expected) {
-                val assetList = assets.list("") ?: emptyArray()
-                for (name in assetList) {
-                    val lower = name.lowercase()
-                    if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) continue
-                    val outFile = File(fontsDir, name)
-                    assets.open(name).use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output)
-                        }
+            val upgraded = !marker.exists() || marker.readText().trim() != expected
+            for (name in bundled) {
+                val outFile = File(fontsDir, name)
+                if (upgraded || !outFile.isFile) {
+                    OfficeBreakFiles.writeAtomically(outFile) { output ->
+                        assets.open(name).use { input -> input.copyTo(output) }
                     }
                 }
-                marker.writeText(expected)
             }
 
-            val userFontsDir = File(filesDir, "user_fonts")
-            if (userFontsDir.isDirectory) {
-                userFontsDir.listFiles()?.forEach { f ->
-                    val lower = f.name.lowercase()
-                    if (f.isFile && (lower.endsWith(".ttf") || lower.endsWith(".otf"))) {
-                        val dest = File(fontsDir, f.name)
-                        if (!dest.exists() || dest.length() != f.length()) {
-                            f.copyTo(dest, overwrite = true)
-                        }
+            val userFonts = userFontsDir.listFiles()
+                ?.filter {
+                    it.isFile && OfficeBreakFiles.isFontName(it.name) &&
+                        it.length() <= OfficeBreakFiles.MAX_FONT_BYTES &&
+                        OfficeBreakFiles.looksLikeFont(it.readBytes())
+                }
+                ?: emptyList()
+
+            // Drop fonts left over from removed imports or earlier versions.
+            val keep = bundled + userFonts.map { it.name }
+            fontsDir.listFiles()
+                ?.filter { it.isFile && it.name != marker.name && it.name !in keep }
+                ?.forEach { it.delete() }
+
+            for (font in userFonts) {
+                val dest = File(fontsDir, font.name)
+                if (!dest.exists() || dest.length() != font.length()) {
+                    OfficeBreakFiles.writeAtomically(dest) { output ->
+                        font.inputStream().use { input -> input.copyTo(output) }
                     }
+                }
+            }
+            marker.writeText(expected)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to prepare unified font directory", e)
+        } finally {
+            try {
+                nativeOnUserFontsChanged()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /** The About screen reads licence texts from internal storage. */
+    private fun copyLicenseTexts() {
+        try {
+            val target = File(filesDir, "licenses")
+            val names = assets.list("licenses") ?: return
+            target.listFiles()?.filter { it.name !in names }?.forEach { it.delete() }
+            for (name in names) {
+                OfficeBreakFiles.writeAtomically(File(target, name)) { output ->
+                    assets.open("licenses/$name").use { input -> input.copyTo(output) }
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to prepare unified font directory", e)
+            Log.w(TAG, "Failed to copy licence texts", e)
         }
     }
 
@@ -165,7 +222,8 @@ class OfficeBreakActivity : NativeActivity() {
                 } catch (_: Exception) {}
             }
         }
-        ioExecutor.shutdownNow()
+        // Let a save that is already being written finish.
+        ioExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -177,9 +235,12 @@ class OfficeBreakActivity : NativeActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val topDp = (sysBars.top / density).toInt().coerceIn(0, 96)
-            val bottomDp = (sysBars.bottom / density).toInt().coerceIn(0, 96)
-            val imeDp = (ime.bottom / density).toInt().coerceIn(0, 600)
+            // From Android 15 the app draws behind the system bars and must make room itself.
+            // Older versions already keep the window clear of the navigation bar.
+            val edgeToEdge = Build.VERSION.SDK_INT >= 35
+            val topDp = (sysBars.top / density).toInt().coerceIn(0, if (edgeToEdge) 96 else 32)
+            val bottomDp = if (edgeToEdge) (sysBars.bottom / density).toInt().coerceIn(0, 96) else 0
+            val imeDp = if (edgeToEdge) (ime.bottom / density).toInt().coerceIn(0, 600) else 0
             nativeOnInsetsChanged(topDp, bottomDp, imeDp)
             insets
         }
@@ -224,7 +285,16 @@ class OfficeBreakActivity : NativeActivity() {
 
         if (action == Intent.ACTION_VIEW || action == Intent.ACTION_EDIT) {
             val uri = intent.data ?: return
-            val mime = intent.type ?: contentResolver.getType(uri) ?: ""
+            // A file path from another app could point at this app's private files.
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
+                showToast("Office Break can only open files shared by a file or storage app.")
+                return
+            }
+            val mime = intent.type ?: try {
+                contentResolver.getType(uri)
+            } catch (_: Exception) {
+                null
+            } ?: ""
             readUriAndDispatch(uri, appHint = -1, reqId = 0L, mimeFallback = mime)
         }
     }
@@ -236,7 +306,9 @@ class OfficeBreakActivity : NativeActivity() {
             try {
                 val shareDir = File(cacheDir, "shared_exports")
                 if (!shareDir.exists()) shareDir.mkdirs()
-                val safeName = fileName.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "Document.pdf" }
+                val dayAgo = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+                shareDir.listFiles()?.filter { it.lastModified() < dayAgo }?.forEach { it.delete() }
+                val safeName = OfficeBreakFiles.shareName(fileName)
                 val outFile = File(shareDir, safeName)
                 outFile.writeBytes(data)
                 val uri = FileProvider.getUriForFile(
@@ -287,19 +359,6 @@ class OfficeBreakActivity : NativeActivity() {
         }
     }
 
-    private fun isValidFontMagic(bytes: ByteArray): Boolean {
-        if (bytes.size < 4) return false
-        val b0 = bytes[0].toInt() and 0xFF
-        val b1 = bytes[1].toInt() and 0xFF
-        val b2 = bytes[2].toInt() and 0xFF
-        val b3 = bytes[3].toInt() and 0xFF
-        // TrueType (00 01 00 00), OpenType CFF ('OTTO'), TrueType Collection ('ttcf'), Apple TrueType ('true')
-        return (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) ||
-            (b0 == 0x4F && b1 == 0x54 && b2 == 0x54 && b3 == 0x4F) ||
-            (b0 == 0x74 && b1 == 0x74 && b2 == 0x63 && b3 == 0x66) ||
-            (b0 == 0x74 && b1 == 0x72 && b2 == 0x75 && b3 == 0x65)
-    }
-
     @Suppress("unused")
     fun launchOpenPicker(appHint: Int, purpose: String, reqId: Long) {
         pendingOpenAppHint = appHint
@@ -327,23 +386,84 @@ class OfficeBreakActivity : NativeActivity() {
 
     @Suppress("unused")
     fun launchSavePicker(suggestedName: String, bytes: ByteArray) {
-        pendingSaveName = File(suggestedName).name.replace(Regex("^ob_\\d+_"), "").ifBlank { "Document.docx" }
-        pendingSaveBytes = bytes
-        val mime = OfficeBreakFileRouter.mimeForFilename(pendingSaveName)
-        runOnUiThread {
+        val name = File(suggestedName).name.ifBlank { "Document.docx" }
+        // An IOException here reaches the native caller, which tells the user.
+        pendingSaves.add(name, bytes)
+        runOnUiThread { showNextSavePicker() }
+    }
+
+    /** Shows one system picker at a time for the oldest file still waiting. UI thread only. */
+    private fun showNextSavePicker() {
+        if (savePickerOpen || isFinishing || isDestroyed) return
+        val prefs = getSharedPreferences(SAVE_PREFS, Context.MODE_PRIVATE)
+        for (token in pendingSaves.tokens()) {
+            if (token in writingSaves) continue
+            val name = pendingSaves.name(token)
             try {
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = mime
-                    putExtra(Intent.EXTRA_TITLE, pendingSaveName)
+                    type = OfficeBreakFileRouter.mimeForFilename(name)
+                    putExtra(Intent.EXTRA_TITLE, name)
                 }
+                prefs.edit().putString(SAVE_TOKEN, token).apply()
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, REQ_CREATE_DOCUMENT)
+                savePickerOpen = true
+                return
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to launch save picker", e)
-                pendingSaveBytes = null
-                showToast("Could not open save picker: ${e.message}")
+                pendingSaves.remove(token)
+                showToast("Could not save $name: ${e.message}")
             }
+        }
+    }
+
+    private fun onSaveDestinationChosen(resultCode: Int, uri: Uri?) {
+        savePickerOpen = false
+        val prefs = getSharedPreferences(SAVE_PREFS, Context.MODE_PRIVATE)
+        val token = prefs.getString(SAVE_TOKEN, null)
+        prefs.edit().remove(SAVE_TOKEN).apply()
+
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            token?.let { pendingSaves.remove(it) }
+        } else {
+            val source = token?.let { pendingSaves.dataFile(it) }
+            if (token == null || source == null) {
+                showToast("Save failed: the file is no longer available. Please save again.")
+            } else {
+                val name = pendingSaves.name(token)
+                writingSaves.add(token)
+                ioExecutor.execute { writeSavedFile(token, name, source, uri) }
+            }
+        }
+        showNextSavePicker()
+    }
+
+    private fun writeSavedFile(token: String, name: String, source: File, uri: Uri) {
+        var opened = false
+        try {
+            val output = contentResolver.openOutputStream(uri, "wt")
+                ?: throw IllegalStateException("Output stream was null")
+            opened = true
+            output.use { out ->
+                source.inputStream().use { input -> input.copyTo(out) }
+                out.flush()
+            }
+            showToast("Saved $name")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed writing saved file", e)
+            // Do not leave a partial file that looks like a successful save.
+            if (opened) {
+                try {
+                    DocumentsContract.deleteDocument(contentResolver, uri)
+                } catch (cleanup: Exception) {
+                    Log.w(TAG, "Could not remove partial file", cleanup)
+                }
+            }
+            showToast("Save failed: $name was not saved. ${e.message ?: ""}")
+        } finally {
+            pendingSaves.remove(token)
+            writingSaves.remove(token)
         }
     }
 
@@ -456,27 +576,7 @@ class OfficeBreakActivity : NativeActivity() {
                 readUriAndDispatch(uri, appHint, reqId, mime)
             }
 
-            REQ_CREATE_DOCUMENT -> {
-                val uri = data?.data
-                val bytes = pendingSaveBytes
-                val name = pendingSaveName
-                pendingSaveBytes = null
-                if (resultCode != Activity.RESULT_OK || uri == null || bytes == null) {
-                    return
-                }
-                ioExecutor.execute {
-                    try {
-                        contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                            out.write(bytes)
-                            out.flush()
-                        } ?: throw IllegalStateException("Output stream was null")
-                        showToast("Saved $name")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed writing saved file", e)
-                        showToast("Save failed: ${e.message}")
-                    }
-                }
-            }
+            REQ_CREATE_DOCUMENT -> onSaveDestinationChosen(resultCode, data?.data)
 
             REQ_OPEN_FONTS -> {
                 if (resultCode != Activity.RESULT_OK || data == null) return
@@ -490,82 +590,96 @@ class OfficeBreakActivity : NativeActivity() {
                     data.data?.let { uris.add(it) }
                 }
                 if (uris.isEmpty()) return
-                ioExecutor.execute {
-                    val fontsDir = java.io.File(filesDir, "user_fonts")
-                    if (!fontsDir.exists()) fontsDir.mkdirs()
-                    var imported = 0
-                    for (u in uris) {
-                        try {
-                            val rawName = queryDisplayName(u) ?: "CustomFont.ttf"
-                            val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                            val bytes = contentResolver.openInputStream(u)?.use { it.readBytes() } ?: continue
-                            if (bytes.size > 32 * 1024 * 1024 || !isValidFontMagic(bytes)) continue
-                            java.io.File(fontsDir, safeName).writeBytes(bytes)
-                            val unifiedDir = File(filesDir, ".local/share/fonts")
-                            if (!unifiedDir.exists()) unifiedDir.mkdirs()
-                            File(unifiedDir, safeName).writeBytes(bytes)
-                            imported++
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Skipping invalid font URI $u", e)
-                        }
-                    }
-                    if (imported > 0) {
-                        showToast("Imported $imported font(s)")
-                        nativeOnUserFontsChanged()
-                    } else {
-                        showToast("No valid .ttf/.otf font files selected")
-                    }
-                }
+                ioExecutor.execute { importFonts(uris) }
             }
+        }
+    }
+
+    private fun importFonts(uris: List<Uri>) {
+        val userDir = File(filesDir, "user_fonts")
+        val unifiedDir = File(filesDir, ".local/share/fonts")
+        val bundled = bundledFontNames()
+        var imported = 0
+        for (uri in uris) {
+            try {
+                val buffer = ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.use {
+                    OfficeBreakFiles.copyLimited(it, buffer, OfficeBreakFiles.MAX_FONT_BYTES)
+                } ?: continue
+                val bytes = buffer.toByteArray()
+                if (!OfficeBreakFiles.looksLikeFont(bytes)) continue
+                val name = OfficeBreakFiles.fontFileName(queryDisplayName(uri) ?: "CustomFont.ttf", bundled)
+                OfficeBreakFiles.writeAtomically(File(userDir, name)) { it.write(bytes) }
+                OfficeBreakFiles.writeAtomically(File(unifiedDir, name)) { it.write(bytes) }
+                imported++
+            } catch (e: Exception) {
+                Log.w(TAG, "Skipping invalid font URI $uri", e)
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "Not enough memory for font $uri", e)
+            }
+        }
+        val skipped = uris.size - imported
+        if (imported > 0) {
+            showToast("Imported $imported font(s)" + if (skipped > 0) ", skipped $skipped invalid" else "")
+            nativeOnUserFontsChanged()
+        } else {
+            showToast("No valid .ttf/.otf font files selected")
         }
     }
 
     private fun readUriAndDispatch(uri: Uri, appHint: Int, reqId: Long, mimeFallback: String) {
         ioExecutor.execute {
+            var staged: File? = null
             try {
                 val displayName = queryDisplayName(uri) ?: "Document"
-                val size = queryFileSize(uri)
-                if (size > MAX_FILE_BYTES) {
-                    showToast("File exceeds 512 MB limit")
-                    nativeOnFileCancelled(appHint, reqId)
-                    return@execute
+                val limit = OfficeBreakFiles.inputLimit(availableMemory())
+                if (queryFileSize(uri) > limit) throw FileTooLargeException(limit)
+
+                val incoming = File(cacheDir, "incoming")
+                if (!incoming.isDirectory) incoming.mkdirs()
+                val file = File.createTempFile("in_", ".tmp", incoming)
+                staged = file
+                val input = contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Could not open input stream")
+                input.use { source ->
+                    FileOutputStream(file).use { out -> OfficeBreakFiles.copyLimited(source, out, limit) }
                 }
-                val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                    val baos = ByteArrayOutputStream()
-                    val buf = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > MAX_FILE_BYTES) {
-                            throw IllegalStateException("File exceeds 512 MB limit")
-                        }
-                        baos.write(buf, 0, n)
-                    }
-                    baos.toByteArray()
-                } ?: throw IllegalStateException("Could not open input stream")
 
                 val resolvedApp = if (appHint >= 0) {
                     appHint
                 } else {
                     OfficeBreakFileRouter.routeAppHint(displayName, mimeFallback)
                 }
-                val isPdf = displayName.lowercase().endsWith(".pdf") ||
-                    (bytes.size >= 5 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte() &&
-                        bytes[2] == 'D'.code.toByte() && bytes[3] == 'F'.code.toByte() && bytes[4] == '-'.code.toByte())
-                if (isPdf) {
+                val header = ByteArray(5)
+                val headerLength = file.inputStream().use { it.read(header) }
+                if (OfficeBreakFiles.isPdf(displayName, header.copyOf(headerLength.coerceAtLeast(0)))) {
                     showToast("This file is inaccessible by Office Break.")
                     nativeOnFileCancelled(resolvedApp, reqId)
                     return@execute
                 }
-                nativeOnFileOpened(resolvedApp, reqId, displayName, bytes)
+                // The native side reads the file during this call and deletes it.
+                nativeOnFileOpened(resolvedApp, reqId, displayName, file.absolutePath)
+            } catch (e: FileTooLargeException) {
+                showToast("File is too large to open on this device (limit ${e.limitBytes / (1024 * 1024)} MB)")
+                nativeOnFileCancelled(appHint, reqId)
             } catch (e: Exception) {
                 Log.e(TAG, "Error reading URI $uri", e)
                 showToast("Error opening file: ${e.message}")
                 nativeOnFileCancelled(appHint, reqId)
+            } catch (e: OutOfMemoryError) {
+                Log.e(TAG, "Out of memory reading URI $uri", e)
+                showToast("Not enough memory to open this file")
+                nativeOnFileCancelled(appHint, reqId)
+            } finally {
+                staged?.delete()
             }
         }
+    }
+
+    private fun availableMemory(): Long {
+        val info = ActivityManager.MemoryInfo()
+        (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(info)
+        return info.availMem
     }
 
     private fun queryDisplayName(uri: Uri): String? {

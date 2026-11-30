@@ -1,5 +1,6 @@
 #![cfg(target_os = "android")]
 
+use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::android_saf_bridge;
 use crate::molten_silica::{self, GlassMotion, SilicaPalette, SilicaTier};
+use crate::storage;
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const MIN_PASSWORD_CHARS: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum SuiteKind {
@@ -58,6 +63,7 @@ pub enum PhoneScalePreset {
     Auto,
     Compact,
     Larger,
+    Largest,
 }
 
 impl PhoneScalePreset {
@@ -66,6 +72,7 @@ impl PhoneScalePreset {
             Self::Auto => "Auto",
             Self::Compact => "Compact",
             Self::Larger => "Larger",
+            Self::Largest => "Largest",
         }
     }
 
@@ -74,6 +81,7 @@ impl PhoneScalePreset {
             Self::Auto => (780.0, 620.0),
             Self::Compact => (880.0, 700.0),
             Self::Larger => (680.0, 540.0),
+            Self::Largest => (560.0, 500.0),
         }
     }
 }
@@ -108,14 +116,65 @@ pub struct LibraryDoc {
     pub id: String,
     pub name: String,
     pub kind: SuiteKind,
+    #[serde(default = "default_tag")]
     pub tag: String,
+    #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
     pub modified_epoch: u64,
+    #[serde(default)]
     pub size_bytes: u64,
+    #[serde(default)]
     pub file_rel: String,
 }
 
+fn default_tag() -> String {
+    "General".into()
+}
+
+fn parse_index(text: &str) -> Option<Vec<LibraryDoc>> {
+    serde_json::from_str(text).ok()
+}
+
+/// Keeps every readable entry of an index in which some entries are invalid.
+fn salvage_index(text: &str) -> Vec<LibraryDoc> {
+    serde_json::from_str::<Vec<serde_json::Value>>(text)
+        .map(|items| {
+            items
+                .into_iter()
+                .filter_map(|item| serde_json::from_value(item).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn kind_for_extension(ext: &str) -> Option<SuiteKind> {
+    match ext.to_ascii_lowercase().as_str() {
+        "docx" | "doc" | "xml" | "odt" | "ott" | "fodt" | "rtf" | "html" | "htm" | "md" | "tex" | "txt" => {
+            Some(SuiteKind::DocBreak)
+        }
+        "xlsx" | "xlsm" | "xls" | "ods" | "csv" | "tsv" => Some(SuiteKind::EclipseBreak),
+        "pptx" | "potx" | "ppt" | "odp" => Some(SuiteKind::SlideBreak),
+        _ => None,
+    }
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub struct RecoveryEntry {
+    pub path: PathBuf,
+    pub kind: SuiteKind,
+    pub name: String,
+    pub size_bytes: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SuiteOptions {
     pub user_name: String,
     pub initials: String,
@@ -223,7 +282,11 @@ pub enum HomeAction {
     ExportFormat {
         kind: SuiteKind,
         ext: String,
-        title: String,
+    },
+    ShowEditor(SuiteKind),
+    SendToApp {
+        doc: LibraryDoc,
+        bytes: Vec<u8>,
     },
     PrintActiveDoc(SuiteKind),
     ShareNativeDoc {
@@ -240,7 +303,6 @@ pub enum HomeAction {
     },
     SaveActiveToLibrary {
         kind: SuiteKind,
-        name: String,
         tag: String,
     },
     SaveActiveToDevice(SuiteKind),
@@ -255,12 +317,15 @@ pub enum HomeAction {
     RestoreRecovery {
         kind: SuiteKind,
         name: String,
-        bytes: Vec<u8>,
+        path: PathBuf,
     },
     ThemesChanged,
     DocDeleted {
+        id: String,
+    },
+    DocRenamed {
+        id: String,
         name: String,
-        kind: SuiteKind,
     },
     ReloadUserFonts,
 }
@@ -285,6 +350,11 @@ pub struct UnifiedHomeState {
     pub prop_keywords: String,
     pub prop_category: String,
     pub encrypt_password: String,
+    pub encrypt_confirm: String,
+    /// Name of the open document each module's actions apply to, set by the suite.
+    pub export_targets: [Option<String>; 3],
+    license_view: Option<(String, String)>,
+    index_write_failed: Cell<bool>,
     pub rename_target: Option<(String, String)>,
     pub delete_target: Option<LibraryDoc>,
     pub menu_target_id: Option<String>,
@@ -302,17 +372,29 @@ impl UnifiedHomeState {
         let _ = fs::create_dir_all(data_dir.join("recovery"));
         let _ = fs::create_dir_all(data_dir.join("exports"));
 
-        let docs: Vec<LibraryDoc> = fs::read_to_string(data_dir.join("library.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let loaded = storage::load_with_backup(&data_dir.join("library.json"), parse_index);
+        let mut docs = loaded.value.unwrap_or_default();
+        let mut startup_notice = None;
+        if loaded.damaged {
+            if !loaded.used_backup {
+                if let Ok(text) = fs::read_to_string(data_dir.join("library.json")) {
+                    docs = salvage_index(&text);
+                }
+            }
+            Self::adopt_unlisted_files(&data_dir, &mut docs);
+            startup_notice = Some(format!(
+                "The document list was damaged and has been rebuilt ({} documents). Check My documents.",
+                docs.len()
+            ));
+        }
 
         let options: SuiteOptions = fs::read_to_string(data_dir.join("options.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
-        Self {
+        let damaged = loaded.damaged;
+        let state = Self {
             section: HomeSection::MyDocuments,
             template_filter: TemplateFilter::All,
             module_filter: None,
@@ -332,15 +414,55 @@ impl UnifiedHomeState {
             prop_keywords: String::new(),
             prop_category: String::new(),
             encrypt_password: String::new(),
+            encrypt_confirm: String::new(),
+            export_targets: [None, None, None],
+            license_view: None,
+            index_write_failed: Cell::new(false),
             rename_target: None,
             delete_target: None,
             menu_target_id: None,
             share_target: None,
-            status_banner: None,
+            status_banner: startup_notice,
             last_status_banner: None,
             status_banner_shown_at: None,
             sidebar_open_compact: false,
             data_dir,
+        };
+        if damaged {
+            state.save_index();
+        }
+        state
+    }
+
+    /// Lists saved files that a damaged index no longer mentions.
+    fn adopt_unlisted_files(data_dir: &std::path::Path, docs: &mut Vec<LibraryDoc>) {
+        let Ok(entries) = fs::read_dir(data_dir.join("library")) else { return };
+        for entry in entries.flatten() {
+            let Ok(file_name) = entry.file_name().into_string() else { continue };
+            let rel = format!("library/{file_name}");
+            let Some((id, name)) = storage::parse_library_file_name(&file_name) else { continue };
+            if docs.iter().any(|d| d.file_rel == rel || d.id == id) {
+                continue;
+            }
+            let Some(kind) = storage::split_name(&name).1.and_then(kind_for_extension) else { continue };
+            let Ok(meta) = entry.metadata() else { continue };
+            let modified_epoch = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let name = storage::unique_name(&name, |n| docs.iter().any(|d| d.name.eq_ignore_ascii_case(n)));
+            docs.push(LibraryDoc {
+                id,
+                name,
+                kind,
+                tag: default_tag(),
+                pinned: false,
+                modified_epoch,
+                size_bytes: meta.len(),
+                file_rel: rel,
+            });
         }
     }
 
@@ -383,103 +505,207 @@ impl UnifiedHomeState {
         false
     }
 
-    pub fn save_index(&self) {
-        if let Ok(json) = serde_json::to_string_pretty(&self.docs) {
-            let _ = fs::write(self.data_dir.join("library.json"), json);
-        }
-    }
-
-    pub fn save_options(&self) {
-        if let Ok(json) = serde_json::to_string_pretty(&self.options) {
-            let _ = fs::write(self.data_dir.join("options.json"), json);
-        }
-    }
-
-    pub fn register_created_doc(&mut self, name: &str, kind: SuiteKind, tag: &str) -> String {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let base_stem = std::path::Path::new(name)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Document");
-        let ext = std::path::Path::new(name)
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or(kind.ext());
-        let mut final_name = name.to_string();
-        let mut n = 2usize;
-        while self.docs.iter().any(|d| d.name.eq_ignore_ascii_case(&final_name)) {
-            final_name = format!("{base_stem} {n}.{ext}");
-            n += 1;
-        }
-        let id = format!("doc_{now}_{}", self.docs.len() + 1);
-        self.docs.push(LibraryDoc {
-            id,
-            name: final_name.clone(),
-            kind,
-            tag: if tag.is_empty() { "General".into() } else { tag.to_string() },
-            pinned: false,
-            modified_epoch: now,
-            size_bytes: 0,
-            file_rel: String::new(),
-        });
-        self.save_index();
-        final_name
-    }
-
-    pub fn upsert_library_doc(&mut self, name: &str, kind: SuiteKind, tag: &str, bytes: &[u8]) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let safe_name = name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == ' ' {
-                    c
-                } else {
-                    '_'
-                }
+    pub fn save_index(&self) -> bool {
+        let saved = serde_json::to_string_pretty(&self.docs)
+            .ok()
+            .map(|json| {
+                storage::save_with_backup(&self.data_dir.join("library.json"), json.as_bytes(), |s| {
+                    parse_index(s).is_some()
+                })
+                .is_ok()
             })
-            .collect::<String>();
-        let id = format!("doc_{now}_{}", self.docs.len() + 1);
-        let rel = format!("library/{id}_{safe_name}");
-        if fs::write(self.data_dir.join(&rel), bytes).is_ok() {
-            if let Some(existing) = self.docs.iter_mut().find(|d| d.name == name && d.kind == kind) {
-                let _ = fs::remove_file(self.data_dir.join(&existing.file_rel));
-                existing.file_rel = rel;
-                existing.modified_epoch = now;
-                existing.size_bytes = bytes.len() as u64;
-                if !tag.is_empty() {
-                    existing.tag = tag.to_string();
-                }
-            } else {
-                self.docs.push(LibraryDoc {
-                    id,
-                    name: name.to_string(),
-                    kind,
-                    tag: if tag.is_empty() { "General".into() } else { tag.to_string() },
-                    pinned: false,
-                    modified_epoch: now,
-                    size_bytes: bytes.len() as u64,
-                    file_rel: rel,
-                });
+            .unwrap_or(false);
+        if !saved {
+            log::error!("could not save the document list");
+            self.index_write_failed.set(true);
+        }
+        saved
+    }
+
+    pub fn save_options(&self) -> bool {
+        let saved = serde_json::to_string_pretty(&self.options)
+            .ok()
+            .map(|json| storage::write_atomic(&self.data_dir.join("options.json"), json.as_bytes()).is_ok())
+            .unwrap_or(false);
+        if !saved {
+            log::error!("could not save the settings");
+        }
+        saved
+    }
+
+    /// A document name not used by the library or by any of `open_names`.
+    pub fn unique_doc_name(&self, desired: &str, open_names: &[String]) -> String {
+        storage::unique_name(desired, |candidate| {
+            self.docs.iter().any(|d| d.name.eq_ignore_ascii_case(candidate))
+                || open_names.iter().any(|n| n.eq_ignore_ascii_case(candidate))
+        })
+    }
+
+    /// Writes the content of one document, identified by ID, and records it in
+    /// the library. The previous copy is removed only after the new file and the
+    /// list are safely on disk. Returns the name the document is stored under.
+    pub fn save_library_doc(
+        &mut self,
+        doc_id: &str,
+        name: &str,
+        kind: SuiteKind,
+        tag: &str,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        if bytes.is_empty() {
+            return Err("there was no content to save".into());
+        }
+        let now = now_epoch();
+        let rel = format!("library/{}_{}", storage::unique_doc_id(), storage::safe_file_name(name));
+        storage::write_atomic(&self.data_dir.join(&rel), bytes).map_err(|e| e.to_string())?;
+
+        let before = self.docs.clone();
+        let mut old_rel = String::new();
+        let stored_name;
+        if let Some(index) = self.docs.iter().position(|d| d.id == doc_id) {
+            let doc = &mut self.docs[index];
+            old_rel = std::mem::replace(&mut doc.file_rel, rel.clone());
+            doc.modified_epoch = now;
+            doc.size_bytes = bytes.len() as u64;
+            if !tag.is_empty() {
+                doc.tag = tag.to_string();
             }
-            self.save_index();
-            self.status_banner = Some(format!("Saved \"{name}\" to My documents"));
+            stored_name = doc.name.clone();
+        } else {
+            stored_name = self.unique_doc_name(name, &[]);
+            self.docs.push(LibraryDoc {
+                id: doc_id.to_string(),
+                name: stored_name.clone(),
+                kind,
+                tag: if tag.is_empty() { default_tag() } else { tag.to_string() },
+                pinned: false,
+                modified_epoch: now,
+                size_bytes: bytes.len() as u64,
+                file_rel: rel.clone(),
+            });
+        }
+        if !self.save_index() {
+            self.docs = before;
+            let _ = fs::remove_file(self.data_dir.join(&rel));
+            return Err("the document list could not be written (is storage full?)".into());
+        }
+        if !old_rel.is_empty() && old_rel != rel {
+            let _ = fs::remove_file(self.data_dir.join(&old_rel));
+        }
+        Ok(stored_name)
+    }
+
+    /// Adds an imported file without ever replacing a different document.
+    /// Returns the ID and name of the library entry holding exactly these bytes.
+    pub fn import_library_doc(
+        &mut self,
+        name: &str,
+        kind: SuiteKind,
+        tag: &str,
+        bytes: &[u8],
+    ) -> Result<(String, String), String> {
+        let identical = self.docs.iter().find(|d| {
+            d.kind == kind
+                && d.name.eq_ignore_ascii_case(name)
+                && d.size_bytes == bytes.len() as u64
+                && !d.file_rel.is_empty()
+                && fs::read(self.data_dir.join(&d.file_rel)).map(|old| old == bytes).unwrap_or(false)
+        });
+        if let Some(doc) = identical {
+            return Ok((doc.id.clone(), doc.name.clone()));
+        }
+        let id = storage::unique_doc_id();
+        let stored = self.save_library_doc(&id, name, kind, tag, bytes)?;
+        Ok((id, stored))
+    }
+
+    /// Reads a library document. Shows a message instead of returning blank
+    /// content when the stored file cannot be read.
+    pub fn read_doc_bytes(&mut self, doc: &LibraryDoc) -> Option<Vec<u8>> {
+        if doc.file_rel.is_empty() {
+            return Some(Vec::new());
+        }
+        match fs::read(self.data_dir.join(&doc.file_rel)) {
+            Ok(bytes) => Some(bytes),
+            Err(err) => {
+                self.status_banner = Some(format!("Could not read \"{}\": {err}", doc.name));
+                None
+            }
         }
     }
 
-    pub fn write_recovery_snapshot(&self, kind: SuiteKind, name: &str, bytes: &[u8]) {
-        let fname = match kind {
-            SuiteKind::DocBreak => "autosave_doc.docx",
-            SuiteKind::EclipseBreak => "autosave_sheet.xlsx",
-            SuiteKind::SlideBreak => "autosave_slide.pptx",
-        };
-        let _ = fs::write(self.data_dir.join("recovery").join(fname), bytes);
-        let _ = fs::write(self.data_dir.join("recovery").join(format!("{fname}.meta")), name);
+    fn recovery_dir(&self) -> PathBuf {
+        self.data_dir.join("recovery")
+    }
+
+    /// Keeps one recovery copy per document, keyed by document ID.
+    pub fn write_recovery_snapshot(
+        &self,
+        kind: SuiteKind,
+        doc_id: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> bool {
+        let file = format!("{}.{}", storage::safe_file_name(doc_id), kind.ext());
+        let path = self.recovery_dir().join(file);
+        storage::write_atomic(&path, bytes).is_ok()
+            && storage::write_atomic(&storage::with_suffix(&path, ".meta"), format!("{name}\n{doc_id}").as_bytes()).is_ok()
+    }
+
+    pub fn remove_recovery(&self, doc_id: &str) {
+        for ext in ["docx", "xlsx", "pptx"] {
+            let path = self.recovery_dir().join(format!("{}.{ext}", storage::safe_file_name(doc_id)));
+            Self::remove_recovery_file(&path);
+        }
+    }
+
+    pub fn remove_recovery_file(path: &std::path::Path) {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(storage::with_suffix(path, ".meta"));
+    }
+
+    pub fn recovery_entries(&self) -> Vec<RecoveryEntry> {
+        let Ok(entries) = fs::read_dir(self.recovery_dir()) else { return Vec::new() };
+        let mut list: Vec<RecoveryEntry> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let kind = match path.extension().and_then(|e| e.to_str()) {
+                    Some("docx") => SuiteKind::DocBreak,
+                    Some("xlsx") => SuiteKind::EclipseBreak,
+                    Some("pptx") => SuiteKind::SlideBreak,
+                    _ => return None,
+                };
+                let size_bytes = entry.metadata().ok()?.len();
+                let name = fs::read_to_string(storage::with_suffix(&path, ".meta"))
+                    .ok()
+                    .and_then(|m| m.lines().next().map(str::to_string))
+                    .unwrap_or_else(|| format!("Recovered.{}", kind.ext()));
+                Some(RecoveryEntry { path, kind, name, size_bytes })
+            })
+            .collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        list
+    }
+
+    /// Shows the current message and clears it after a few seconds.
+    pub fn tick_banner(&mut self, ctx: &egui::Context) {
+        if self.index_write_failed.replace(false) {
+            self.status_banner = Some("Could not save the document list. Free some storage and try again.".into());
+        }
+        if self.status_banner != self.last_status_banner {
+            self.last_status_banner = self.status_banner.clone();
+            self.status_banner_shown_at = self.status_banner.as_ref().map(|_| Instant::now());
+        }
+        if let Some(shown_at) = self.status_banner_shown_at {
+            if shown_at.elapsed().as_secs_f32() >= 8.0 {
+                self.status_banner = None;
+                self.last_status_banner = None;
+                self.status_banner_shown_at = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            }
+        }
     }
 
     pub fn effective_silica_tier(&self) -> SilicaTier {
@@ -702,7 +928,7 @@ impl UnifiedHomeState {
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(7, 2))
                 .show(hdr, |pill| {
-                    pill.label(RichText::new("v3.6.7").size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
+                    pill.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).size(10.5).strong().color(Color32::from_rgb(96, 165, 250)));
                 });
             if is_phone {
                 hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -892,19 +1118,7 @@ impl UnifiedHomeState {
             .frame(egui::Frame::NONE.fill(bg_main).inner_margin(Margin::same(if is_phone { 12 } else { 20 })))
             .show(ui, |main| {
                 ScrollArea::vertical().id_salt("home_main_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(main, |ui| {
-                    if self.status_banner != self.last_status_banner {
-                        self.last_status_banner = self.status_banner.clone();
-                        self.status_banner_shown_at = self.status_banner.as_ref().map(|_| Instant::now());
-                    }
-                    if let Some(shown_at) = self.status_banner_shown_at {
-                        if shown_at.elapsed().as_secs_f32() >= 5.0 {
-                            self.status_banner = None;
-                            self.last_status_banner = None;
-                            self.status_banner_shown_at = None;
-                        } else {
-                            ui.ctx().request_repaint_after(Duration::from_millis(250));
-                        }
-                    }
+                    self.tick_banner(ui.ctx());
                     if let Some(msg) = self.status_banner.clone() {
                         egui::Frame::new()
                             .fill(Color32::from_rgb(23, 37, 84))
@@ -1053,7 +1267,7 @@ impl UnifiedHomeState {
                             ),
                             (
                                 "7. Open-Source Software & Font Licenses",
-                                "Office Break incorporates open-source software and fonts governed by their respective licenses, including: MIT and Apache-2.0 (Office Break native wrapper, egui, wgpu, Roboto, Caladea, Open Sans), SIL Open Font License 1.1 (Inter, Carlito, Liberation Sans/Serif/Mono, Lato, Montserrat, Merriweather, Playfair Display, EB Garamond, Comic Neue, Oswald, Lora, Nunito, Caveat, Noto Sans), AGPL-3.0 with Font Exception (URW Base 35: P052, C059, URW Bookman, URW Gothic, Z003), and the upstream Craft document engines. Full license texts are bundled with the application source.",
+                                "Office Break incorporates open-source software and fonts governed by their respective licenses, including: MIT and Apache-2.0 (Office Break native wrapper, egui, wgpu), SIL Open Font License 1.1 (Inter, Carlito, Caladea, Roboto, Open Sans, Liberation Sans/Serif/Mono, Lato, Montserrat, Merriweather, Playfair Display, EB Garamond, Comic Neue, Oswald, Lora, Nunito, Caveat, Noto Sans), AGPL-3.0 with Font Exception (URW Base 35: P052, C059, URW Bookman, URW Gothic, Z003), and the upstream Craft document engines. License notices are listed under About.",
                             ),
                             (
                                 "8. Severability & Entire Agreement",
@@ -1135,7 +1349,7 @@ impl UnifiedHomeState {
                     w.horizontal(|hdr| {
                         hdr.vertical(|vh| {
                             vh.set_max_width((mw - 68.0).max(160.0));
-                            vh.label(RichText::new("Share & Print").size(18.0).strong().color(text_main));
+                            vh.label(RichText::new("Share, Save & Print").size(18.0).strong().color(text_main));
                             vh.label(RichText::new(&share_doc.name).size(12.5).color(text_dim));
                         });
                         hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -1173,9 +1387,34 @@ impl UnifiedHomeState {
                             .response
                             .interact(egui::Sense::click());
                         if c1.clicked() {
-                            let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
-                            action = HomeAction::ShareNativeDoc { doc: share_doc.clone(), bytes };
+                            if let Some(bytes) = self.read_doc_bytes(&share_doc) {
+                                action = HomeAction::ShareNativeDoc { doc: share_doc.clone(), bytes };
+                            }
                             keep_open = false;
+                        }
+
+                        sw.add_space(10.0);
+
+                        if sw
+                            .add(
+                                egui::Button::new(RichText::new("Send to another app").strong().size(14.0).color(text_main))
+                                    .fill(bg_card)
+                                    .stroke(Stroke::new(1.0, border_col))
+                                    .corner_radius(CornerRadius::same(12))
+                                    .min_size(vec2(card_w, 48.0)),
+                            )
+                            .clicked()
+                        {
+                            if let Some(bytes) = self.read_doc_bytes(&share_doc) {
+                                action = HomeAction::SendToApp { doc: share_doc.clone(), bytes };
+                            }
+                            keep_open = false;
+                        }
+
+                        if share_doc.kind == SuiteKind::EclipseBreak {
+                            sw.add_space(10.0);
+                            sw.label(RichText::new("For PDF or printing, open the workbook and use the Eclipse Break File menu.").size(11.5).color(text_dim));
+                            return;
                         }
 
                         sw.add_space(10.0);
@@ -1204,8 +1443,9 @@ impl UnifiedHomeState {
                             .response
                             .interact(egui::Sense::click());
                         if c2.clicked() {
-                            let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
-                            action = HomeAction::ShareLibraryDocAsPdf { doc: share_doc.clone(), bytes };
+                            if let Some(bytes) = self.read_doc_bytes(&share_doc) {
+                                action = HomeAction::ShareLibraryDocAsPdf { doc: share_doc.clone(), bytes };
+                            }
                             keep_open = false;
                         }
 
@@ -1235,8 +1475,9 @@ impl UnifiedHomeState {
                             .response
                             .interact(egui::Sense::click());
                         if c3.clicked() {
-                            let bytes = fs::read(self.data_dir.join(&share_doc.file_rel)).unwrap_or_default();
-                            action = HomeAction::PrintLibraryDoc { doc: share_doc.clone(), bytes };
+                            if let Some(bytes) = self.read_doc_bytes(&share_doc) {
+                                action = HomeAction::PrintLibraryDoc { doc: share_doc.clone(), bytes };
+                            }
                             keep_open = false;
                         }
                     });
@@ -1427,7 +1668,7 @@ impl UnifiedHomeState {
                             h.vertical(|v| {
                                 v.set_max_width(label_max_w);
                                 v.label(RichText::new("AutoSave Projects").strong().color(text_main));
-                                v.label(RichText::new("Automatically save recovery snapshots offline.").size(11.5).color(text_dim));
+                                v.label(RichText::new("Keeps a recovery copy of edited documents and slides. Spreadsheets are not covered.").size(11.5).color(text_dim));
                             });
                             h.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                 if rt.checkbox(&mut self.options.autosave_projects, "").changed() {
@@ -1518,7 +1759,7 @@ impl UnifiedHomeState {
                             s.label(RichText::new("Adjusts Doc/Eclipse/Slide Break scale on phones only (tablets stay at 100%).").size(11.5).color(text_dim));
                             s.add_space(6.0);
                             s.horizontal_wrapped(|h| {
-                                for preset in [PhoneScalePreset::Auto, PhoneScalePreset::Compact, PhoneScalePreset::Larger] {
+                                for preset in [PhoneScalePreset::Auto, PhoneScalePreset::Compact, PhoneScalePreset::Larger, PhoneScalePreset::Largest] {
                                     let active_p = self.options.phone_scale == preset;
                                     let btn = egui::Button::new(
                                         RichText::new(preset.label())
@@ -1541,7 +1782,7 @@ impl UnifiedHomeState {
                                     v.label(RichText::new("Adjusts Doc/Eclipse/Slide Break scale on phones only (tablets stay at 100%).").size(11.5).color(text_dim));
                                 });
                                 h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                                    for preset in [PhoneScalePreset::Larger, PhoneScalePreset::Compact, PhoneScalePreset::Auto] {
+                                    for preset in [PhoneScalePreset::Largest, PhoneScalePreset::Larger, PhoneScalePreset::Compact, PhoneScalePreset::Auto] {
                                         let active_p = self.options.phone_scale == preset;
                                         let btn = egui::Button::new(
                                             RichText::new(preset.label())
@@ -1593,7 +1834,7 @@ impl UnifiedHomeState {
 
                         s.separator();
                         s.add_space(10.0);
-                        s.label(RichText::new("Active Office Suite Modules — Office Break v3.6.7 Native").strong().color(text_main));
+                        s.label(RichText::new(format!("Active Office Suite Modules — Office Break v{APP_VERSION} Native")).strong().color(text_main));
                         s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
                         s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
@@ -1635,6 +1876,9 @@ impl UnifiedHomeState {
                                         uh.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                             if rt.small_button("Remove").clicked() {
                                                 let _ = fs::remove_file(udir.join(&fname));
+                                                // The document engines read a second copy from here.
+                                                let _ = fs::remove_file(self.data_dir.join(".local/share/fonts").join(&fname));
+                                                self.status_banner = Some(format!("Removed {fname}. Restart Office Break to unload it from open documents."));
                                                 action = HomeAction::ReloadUserFonts;
                                             }
                                         });
@@ -1787,15 +2031,17 @@ impl UnifiedHomeState {
                             self.delete_target = None;
                         }
                         if h.button(RichText::new("Delete").color(Color32::from_rgb(248, 113, 113))).clicked() {
-                            if !doc.file_rel.is_empty() {
-                                let _ = fs::remove_file(self.data_dir.join(&doc.file_rel));
-                            }
+                            let before = self.docs.clone();
                             self.docs.retain(|d| d.id != doc.id);
-                            self.save_index();
-                            action = HomeAction::DocDeleted {
-                                name: doc.name.clone(),
-                                kind: doc.kind,
-                            };
+                            if self.save_index() {
+                                if !doc.file_rel.is_empty() {
+                                    let _ = fs::remove_file(self.data_dir.join(&doc.file_rel));
+                                }
+                                self.remove_recovery(&doc.id);
+                                action = HomeAction::DocDeleted { id: doc.id.clone() };
+                            } else {
+                                self.docs = before;
+                            }
                             self.delete_target = None;
                         }
                     });
@@ -1845,9 +2091,14 @@ impl UnifiedHomeState {
                     });
                 });
             if commit && !draft.trim().is_empty() {
-                if let Some(d) = self.docs.iter_mut().find(|d| d.id == id) {
-                    d.name = draft.trim().to_string();
+                if let Some(index) = self.docs.iter().position(|d| d.id == id) {
+                    let wanted = storage::ensure_extension(draft.trim(), self.docs[index].kind.ext());
+                    let name = storage::unique_name(&wanted, |candidate| {
+                        self.docs.iter().any(|d| d.id != id && d.name.eq_ignore_ascii_case(candidate))
+                    });
+                    self.docs[index].name = name.clone();
                     self.save_index();
+                    action = HomeAction::DocRenamed { id: id.clone(), name };
                 }
             }
             self.rename_target = if keep_open { Some((id, draft)) } else { None };
@@ -1909,7 +2160,6 @@ impl UnifiedHomeState {
                 if h.add(egui::Button::new(RichText::new("Save Active").size(12.0).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
                     action = HomeAction::SaveActiveToLibrary {
                         kind: self.active_export_kind,
-                        name: self.active_doc_name.clone(),
                         tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
                     };
                 }
@@ -1940,7 +2190,6 @@ impl UnifiedHomeState {
                     if rt.add(egui::Button::new(RichText::new("Save Active").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
                         action = HomeAction::SaveActiveToLibrary {
                             kind: self.active_export_kind,
-                            name: self.active_doc_name.clone(),
                             tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
                         };
                     }
@@ -2156,12 +2405,9 @@ impl UnifiedHomeState {
                                     doc.name.clone()
                                 };
                                 if h.button(RichText::new(&short_name).strong().size(13.0).color(text_main)).clicked() {
-                                    let bytes = if doc.file_rel.is_empty() {
-                                        Vec::new()
-                                    } else {
-                                        fs::read(self.data_dir.join(&doc.file_rel)).unwrap_or_default()
-                                    };
-                                    action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
+                                    if let Some(bytes) = self.read_doc_bytes(&doc) {
+                                        action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
+                                    }
                                 }
                                 h.with_layout(Layout::right_to_left(Align::Center), |rt| {
                                     if Self::paint_dots_icon(rt, text_dim).on_hover_text("Move to section / actions").clicked() {
@@ -2218,12 +2464,9 @@ impl UnifiedHomeState {
                                     });
                                 h.add_space(6.0);
                                 if h.button(RichText::new(&doc.name).strong().color(text_main)).clicked() {
-                                    let bytes = if doc.file_rel.is_empty() {
-                                        Vec::new()
-                                    } else {
-                                        fs::read(self.data_dir.join(&doc.file_rel)).unwrap_or_default()
-                                    };
-                                    action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
+                                    if let Some(bytes) = self.read_doc_bytes(&doc) {
+                                        action = HomeAction::OpenLibraryDoc { doc: doc.clone(), bytes };
+                                    }
                                 }
                                 h.add_space(16.0);
                                 egui::Frame::new()
@@ -2296,7 +2539,14 @@ impl UnifiedHomeState {
                 }
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(8.0);
+
+        let target = self.export_targets[self.active_export_kind as usize].clone();
+        match &target {
+            Some(name) => ui.label(RichText::new(format!("Document: {name}")).strong().color(text_main)),
+            None => ui.label(RichText::new(format!("No {} document is open.", self.active_export_kind.label())).color(text_dim)),
+        };
+        ui.add_space(8.0);
 
         egui::Frame::new()
             .fill(bg_card)
@@ -2304,18 +2554,25 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |box_ui| {
+                if self.active_export_kind == SuiteKind::EclipseBreak {
+                    box_ui.label(RichText::new("Save, export and print workbooks from the File menu inside Eclipse Break. When you save an .xlsx file there, a copy is also kept in My documents.").color(text_main));
+                    box_ui.add_space(8.0);
+                    if box_ui.add(egui::Button::new(RichText::new("Open the spreadsheet").strong().color(Color32::WHITE)).fill(accent_blue)).clicked() {
+                        action = HomeAction::ShowEditor(SuiteKind::EclipseBreak);
+                    }
+                    return;
+                }
                 box_ui.horizontal_wrapped(|h| {
                     if h.add(egui::Button::new(RichText::new("Export PDF (*.pdf)").strong().color(Color32::WHITE)).fill(accent_blue)).clicked() {
                         action = HomeAction::ExportFormat {
                             kind: self.active_export_kind,
                             ext: "pdf".into(),
-                            title: self.active_doc_name.clone(),
                         };
                     }
                     if h.button(RichText::new("Save As to Android Storage...").color(text_main)).clicked() {
                         action = HomeAction::SaveActiveToDevice(self.active_export_kind);
                     }
-                    if self.active_export_kind == SuiteKind::DocBreak || self.active_export_kind == SuiteKind::EclipseBreak {
+                    if self.active_export_kind == SuiteKind::DocBreak {
                         if h.button(RichText::new("Print via Android PrintManager").color(text_main)).clicked() {
                             action = HomeAction::PrintActiveDoc(self.active_export_kind);
                         }
@@ -2339,12 +2596,7 @@ impl UnifiedHomeState {
                         ("Plain Text (*.txt)", "txt"),
                         ("Page Image (*.png)", "png"),
                     ],
-                    SuiteKind::EclipseBreak => &[
-                        ("Excel Workbook (*.xlsx)", "xlsx"),
-                        ("PDF Document (*.pdf)", "pdf"),
-                        ("CSV (Comma delimited) (*.csv)", "csv"),
-                        ("Web Page (*.html)", "html"),
-                    ],
+                    SuiteKind::EclipseBreak => &[],
                     SuiteKind::SlideBreak => &[
                         ("PowerPoint Presentation (*.pptx)", "pptx"),
                         ("PDF Document (*.pdf)", "pdf"),
@@ -2357,7 +2609,6 @@ impl UnifiedHomeState {
                             action = HomeAction::ExportFormat {
                                 kind: self.active_export_kind,
                                 ext: (*ext).to_string(),
-                                title: self.active_doc_name.clone(),
                             };
                         }
                     }
@@ -2386,6 +2637,10 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
+                let target = self.export_targets[SuiteKind::DocBreak as usize]
+                    .clone()
+                    .unwrap_or_else(|| "no document open".into());
+                f.label(RichText::new(format!("Applies to: {target}")).color(text_dim));
                 f.label(RichText::new("Properties (Doc Break)").strong().color(text_main));
                 f.add_space(6.0);
                 egui::Grid::new("doc_props_grid").num_columns(2).spacing(vec2(12.0, 8.0)).show(f, |g| {
@@ -2424,9 +2679,16 @@ impl UnifiedHomeState {
                 f.add_space(6.0);
                 f.horizontal_wrapped(|h| {
                     h.add(egui::TextEdit::singleline(&mut self.encrypt_password).password(true).hint_text("Enter password...").desired_width(180.0));
-                    if h.add(egui::Button::new(RichText::new("Encrypt").color(Color32::WHITE)).fill(accent_blue)).clicked() && !self.encrypt_password.is_empty() {
-                        action = HomeAction::EncryptDoc(self.encrypt_password.clone());
-                        self.encrypt_password.clear();
+                    h.add(egui::TextEdit::singleline(&mut self.encrypt_confirm).password(true).hint_text("Repeat password...").desired_width(180.0));
+                    if h.add(egui::Button::new(RichText::new("Encrypt").color(Color32::WHITE)).fill(accent_blue)).clicked() {
+                        if self.encrypt_password.chars().count() < MIN_PASSWORD_CHARS {
+                            self.status_banner = Some(format!("Use a password of at least {MIN_PASSWORD_CHARS} characters."));
+                        } else if self.encrypt_password != self.encrypt_confirm {
+                            self.status_banner = Some("The two passwords do not match.".into());
+                        } else {
+                            action = HomeAction::EncryptDoc(std::mem::take(&mut self.encrypt_password));
+                            self.encrypt_confirm.clear();
+                        }
                     }
                 });
             });
@@ -2447,13 +2709,11 @@ impl UnifiedHomeState {
         ui.label(RichText::new("Automatic local recovery snapshots stored offline on your device.").color(text_dim));
         ui.add_space(12.0);
 
-        for (kind, fname, label) in [
-            (SuiteKind::DocBreak, "autosave_doc.docx", "Doc Break Auto-Recovery"),
-            (SuiteKind::EclipseBreak, "autosave_sheet.xlsx", "Eclipse Break Auto-Recovery"),
-            (SuiteKind::SlideBreak, "autosave_slide.pptx", "Slide Break Auto-Recovery"),
-        ] {
-            let path = self.data_dir.join("recovery").join(fname);
-            let meta_path = self.data_dir.join("recovery").join(format!("{fname}.meta"));
+        let entries = self.recovery_entries();
+        if entries.is_empty() {
+            ui.label(RichText::new("No recovery snapshots.").color(text_dim));
+        }
+        for entry in entries {
             egui::Frame::new()
                 .fill(bg_card)
                 .stroke(Stroke::new(1.0, border_col))
@@ -2461,21 +2721,17 @@ impl UnifiedHomeState {
                 .inner_margin(Margin::same(14))
                 .show(ui, |f| {
                     f.horizontal_wrapped(|h| {
-                        h.label(RichText::new(label).strong().color(text_main));
-                        if let Ok(meta) = fs::metadata(&path) {
-                            let doc_name = fs::read_to_string(&meta_path).unwrap_or_else(|_| fname.to_string());
-                            h.label(RichText::new(format!("({doc_name} · {:.1} KB)", meta.len() as f64 / 1024.0)).color(text_dim));
-                            if h.button("Restore").clicked() {
-                                if let Ok(bytes) = fs::read(&path) {
-                                    action = HomeAction::RestoreRecovery { kind, name: doc_name, bytes };
-                                }
-                            }
-                            if h.button("Discard").clicked() {
-                                let _ = fs::remove_file(&path);
-                                let _ = fs::remove_file(&meta_path);
-                            }
-                        } else {
-                            h.label(RichText::new("No recovery snapshot saved yet.").color(text_dim));
+                        h.label(RichText::new(entry.kind.label()).strong().color(text_main));
+                        h.label(RichText::new(format!("{} · {:.1} KB", entry.name, entry.size_bytes as f64 / 1024.0)).color(text_dim));
+                        if h.button("Restore").clicked() {
+                            action = HomeAction::RestoreRecovery {
+                                kind: entry.kind,
+                                name: entry.name.clone(),
+                                path: entry.path.clone(),
+                            };
+                        }
+                        if h.button("Discard").clicked() {
+                            Self::remove_recovery_file(&entry.path);
                         }
                     });
                 });
@@ -2501,10 +2757,10 @@ impl UnifiedHomeState {
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
-                f.label(RichText::new("Office Break v3.6.7 — 100% Native Rust 3-in-1 Office Suite").strong().color(text_main));
+                f.label(RichText::new(format!("Office Break v{APP_VERSION} — 100% Native Rust 3-in-1 Office Suite")).strong().color(text_main));
                 f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
-                f.label(RichText::new("Shared Open-Source Font Library: Inter (OFL-1.1), Carlito (OFL-1.1), Caladea (Apache-2.0), Liberation Sans/Serif/Mono (OFL-1.1), Roboto (Apache-2.0), URW Base 35 (AGPL-3.0 + Font Exception). No Microsoft fonts or renamed internals are bundled.").color(text_dim));
+                f.label(RichText::new("Bundled fonts are under the SIL Open Font License 1.1, except the URW Base 35 families (AGPL-3.0 with font exception). The full list and licence texts are below.").color(text_dim));
                 f.add_space(12.0);
                 f.horizontal_wrapped(|bh| {
                     if bh.add(egui::Button::new(RichText::new("View Terms & Open-Source Licenses").color(Color32::WHITE)).fill(Color32::from_rgb(38, 52, 84))).clicked() {
@@ -2514,6 +2770,32 @@ impl UnifiedHomeState {
                         android_saf_bridge::open_external_url("https://discord.gg/storytold");
                     }
                 });
+                f.add_space(12.0);
+                self.render_license_files(f, text_main, text_dim);
             });
+    }
+
+    /// Licence texts are copied out of the APK to `licenses/` at startup.
+    fn render_license_files(&mut self, ui: &mut Ui, text_main: Color32, text_dim: Color32) {
+        let dir = self.data_dir.join("licenses");
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .map(|entries| entries.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
+            .unwrap_or_default();
+        names.sort();
+        ui.label(RichText::new("Full licence texts").strong().color(text_main));
+        ui.horizontal_wrapped(|h| {
+            for name in &names {
+                if h.button(RichText::new(name.as_str()).color(text_main)).clicked() {
+                    let text = fs::read_to_string(dir.join(name))
+                        .unwrap_or_else(|err| format!("Could not read this file: {err}"));
+                    self.license_view = Some((name.clone(), text));
+                }
+            }
+        });
+        if let Some((name, text)) = &self.license_view {
+            ui.add_space(8.0);
+            ui.label(RichText::new(name.as_str()).strong().color(text_main));
+            ui.label(RichText::new(text.as_str()).size(11.5).color(text_dim));
+        }
     }
 }

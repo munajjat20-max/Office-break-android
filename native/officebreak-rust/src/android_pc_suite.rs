@@ -1,11 +1,11 @@
 #![cfg(target_os = "android")]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use android_activity::AndroidApp;
 use deckcraft_engine::Session as DeckSession;
@@ -33,72 +33,81 @@ use crate::android_saf_bridge::{
 };
 use crate::molten_gpu;
 use crate::molten_silica::{self, SilicaPalette};
-use crate::unified_home::{AppThemeChoice, HomeAction, HomeSection, SuiteKind, UnifiedHomeState};
+use crate::storage::{self, SnapshotClock};
+use crate::unified_home::{
+    kind_for_extension, AppThemeChoice, HomeAction, HomeSection, LibraryDoc, SuiteKind, UnifiedHomeState,
+};
 
 const MAX_TABS: usize = 6;
 const RIBBON_SAFE_Y: f32 = 210.0;
 
+/// Pause in editing after which a changed document gets a recovery snapshot.
+const AUTOSAVE_IDLE: Duration = Duration::from_secs(4);
+/// Longest time continuous editing can go without a recovery snapshot.
+const AUTOSAVE_MAX_WAIT: Duration = Duration::from_secs(30);
+/// A staged file must keep the same size this long before it is read.
+const EXPORT_SETTLE: Duration = Duration::from_millis(250);
+const EXPORT_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long an engine file dialog may take over a path the suite asked for.
+const CLAIM_WINDOW: Duration = Duration::from_secs(5);
+
 #[derive(Clone)]
 enum ExportDelivery {
-    SaveToLibrary(SuiteKind, String),
-    RecoveryOnly(SuiteKind),
+    SaveToLibrary { tag: String, close_after: bool },
+    Recovery,
     SaveToDevice,
     ShareSheet(String),
     PrintPdf,
+    VerifyProtection,
 }
 
-#[derive(Clone)]
+/// A file an editor is expected to write, and what to do with it afterwards.
+/// Every request belongs to exactly one tab.
 struct StagedExport {
     path: PathBuf,
     display_name: String,
     delivery: ExportDelivery,
+    tab_id: u64,
     created_at: Instant,
+    /// The user or the suite asked for this file, so its absence is an error.
+    requested: bool,
+    /// An engine file dialog or download may still deliver into this path.
+    claimable: bool,
+    seen: Option<(u64, Instant)>,
 }
 
-struct PendingInternalDelivery {
-    kind: SuiteKind,
-    display_name: String,
-    delivery: ExportDelivery,
-    created_at: Instant,
-}
-
-static PENDING_INTERNAL_DELIVERIES: OnceLock<Mutex<VecDeque<PendingInternalDelivery>>> = OnceLock::new();
-
-fn queue_internal_delivery(kind: SuiteKind, display_name: String, delivery: ExportDelivery) {
-    let q = PENDING_INTERNAL_DELIVERIES.get_or_init(|| Mutex::new(VecDeque::new()));
-    if let Ok(mut lock) = q.lock() {
-        lock.retain(|item| item.created_at.elapsed().as_secs() < 5);
-        lock.push_back(PendingInternalDelivery {
-            kind,
-            display_name,
-            delivery,
-            created_at: Instant::now(),
-        });
-    }
-}
-
-fn take_internal_delivery(kind: SuiteKind) -> Option<(String, ExportDelivery)> {
-    let q = PENDING_INTERNAL_DELIVERIES.get_or_init(|| Mutex::new(VecDeque::new()));
-    if let Ok(mut lock) = q.lock() {
-        lock.retain(|item| item.created_at.elapsed().as_secs() < 5);
-        if let Some(pos) = lock.iter().position(|item| item.kind == kind) {
-            let item = lock.remove(pos)?;
-            return Some((item.display_name, item.delivery));
-        }
-    }
-    None
+enum ExportOutcome {
+    Ready(StagedExport, Vec<u8>),
+    Failed(StagedExport),
 }
 
 static LOADED_DOC_FONTS: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
 
-fn sync_unified_document_fonts(data_dir: &Path) {
+/// Registers one font file with the document engines, once per path.
+fn add_document_font(path: PathBuf, max_bytes: usize, validate: bool) {
     let loaded = LOADED_DOC_FONTS.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    let already = loaded.lock().ok().map(|s| s.contains(&path)).unwrap_or(false);
+    if already {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    if bytes.len() > max_bytes || (validate && !storage::looks_like_font(&bytes)) {
+        return;
+    }
+    let _ = wordcraft_fonts::FontDb::global().add_font(bytes.clone());
+    let _ = deckcraft_fonts::FontDb::global().add_font(bytes);
+    if let Ok(mut s) = loaded.lock() {
+        s.insert(path);
+    }
+}
+
+/// Loads the bundled and user-imported fonts. The spreadsheet engine scans for
+/// fonts only when `scan_sheet_fonts` says the files are in place.
+fn sync_unified_document_fonts(data_dir: &Path, scan_sheet_fonts: bool) {
     let dirs = [
         data_dir.join(".local/share/fonts"),
         data_dir.join("user_fonts"),
     ];
-    let wc_db = wordcraft_fonts::FontDb::global();
-    let dc_db = deckcraft_fonts::FontDb::global();
 
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -116,26 +125,24 @@ fn sync_unified_document_fonts(data_dir: &Path) {
         paths.sort();
 
         for path in paths {
-            let already = loaded
-                .lock()
-                .ok()
-                .map(|s| s.contains(&path))
-                .unwrap_or(false);
-            if already {
-                continue;
-            }
-            if let Ok(bytes) = std::fs::read(&path) {
-                if bytes.len() <= 48 * 1024 * 1024 {
-                    let _ = wc_db.add_font(bytes.clone());
-                    let _ = dc_db.add_font(bytes);
-                    if let Ok(mut s) = loaded.lock() {
-                        s.insert(path);
-                    }
-                }
-            }
+            add_document_font(path, 48 * 1024 * 1024, true);
         }
     }
 
+    if scan_sheet_fonts {
+        gridcraft_ui_egui::fonts::start_scan();
+    }
+}
+
+/// The system fallback fonts are large, so they load away from the UI thread.
+fn spawn_system_font_loading(ctx: egui::Context) {
+    std::thread::spawn(move || {
+        load_system_fallback_fonts();
+        ctx.request_repaint();
+    });
+}
+
+fn load_system_fallback_fonts() {
     // Load Android OS international fallback fonts (CJK, Arabic, Indic, Thai, Symbols)
     // directly from /system/fonts and /product/fonts so external non-Latin docs never render as tofu boxes (0 MB APK bloat).
     let sys_prefixes = [
@@ -186,79 +193,232 @@ fn sync_unified_document_fonts(data_dir: &Path) {
         sys_paths.sort();
 
         for path in sys_paths {
-            let already = loaded
-                .lock()
-                .ok()
-                .map(|s| s.contains(&path))
-                .unwrap_or(false);
-            if already {
-                continue;
-            }
-            if let Ok(bytes) = std::fs::read(&path) {
-                if bytes.len() <= 64 * 1024 * 1024 {
-                    let _ = wc_db.add_font(bytes.clone());
-                    let _ = dc_db.add_font(bytes);
-                    if let Ok(mut s) = loaded.lock() {
-                        s.insert(path);
-                    }
-                }
-            }
+            add_document_font(path, 64 * 1024 * 1024, false);
         }
     }
-
-    gridcraft_ui_egui::fonts::start_scan();
 }
 
 static PENDING_EXPORTS: OnceLock<Mutex<Vec<StagedExport>>> = OnceLock::new();
 static NEXT_EXPORT_SEQ: AtomicU64 = AtomicU64::new(1);
+/// Office-format paths handed to an editor, with the owning tab. The editor may
+/// remember any of them and write there again from its own Save command.
+static EDITOR_PATHS: Mutex<Vec<(u64, PathBuf)>> = Mutex::new(Vec::new());
+/// Tab that opened the Android file picker which is currently showing.
+static PICK_REQUESTER: Mutex<Option<u64>> = Mutex::new(None);
 
 fn staged_exports() -> &'static Mutex<Vec<StagedExport>> {
     PENDING_EXPORTS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+fn launch_pick_for(tab_id: Option<u64>, app_hint: i32, purpose: &str, req_id: u64) {
+    if let Ok(mut requester) = PICK_REQUESTER.lock() {
+        *requester = tab_id;
+    }
+    android_saf_bridge::launch_open_picker(app_hint, purpose, req_id);
+}
+
+fn take_pick_requester() -> Option<u64> {
+    PICK_REQUESTER.lock().ok().and_then(|mut r| r.take())
+}
+
 fn clean_export_filename(raw: &str) -> String {
-    let base = Path::new(raw)
+    Path::new(raw)
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or(raw);
-    if let Some(rest) = base.strip_prefix("ob_") {
-        if let Some(idx) = rest.find('_') {
-            if !rest[..idx].is_empty() && rest[..idx].chars().all(|c| c.is_ascii_digit()) {
-                let trimmed = &rest[idx + 1..];
-                if !trimmed.is_empty() {
-                    return trimmed.to_string();
+        .unwrap_or(raw)
+        .to_string()
+}
+
+fn work_root() -> PathBuf {
+    android_saf_bridge::internal_data_dir().join("work")
+}
+
+/// The one path a tab saves to for the library and recovery. An editor that
+/// remembers its last save path therefore keeps writing somewhere that is read.
+fn working_path(tab_id: u64, name: &str) -> PathBuf {
+    work_root()
+        .join(format!("tab_{tab_id}"))
+        .join(storage::safe_file_name(name))
+}
+
+fn is_editable_document(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(kind_for_extension)
+        .is_some()
+}
+
+fn stage_export(
+    path: PathBuf,
+    display_name: &str,
+    delivery: ExportDelivery,
+    tab_id: u64,
+    requested: bool,
+) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if is_editable_document(&path) {
+        if let Ok(mut paths) = EDITOR_PATHS.lock() {
+            if !paths.iter().any(|(_, p)| *p == path) {
+                paths.push((tab_id, path.clone()));
+            }
+        }
+    }
+    if let Ok(mut q) = staged_exports().lock() {
+        // A newer request for the same path replaces the older one.
+        q.retain(|item| item.path != path);
+        let _ = fs::remove_file(&path);
+        q.push(StagedExport {
+            path,
+            display_name: display_name.to_string(),
+            delivery,
+            tab_id,
+            created_at: Instant::now(),
+            requested,
+            claimable: requested,
+            seen: None,
+        });
+    }
+}
+
+/// Stages a one-off export in its own directory, keeping the real file name.
+fn allocate_staged_export(name: &str, delivery: ExportDelivery, tab_id: u64, requested: bool) -> String {
+    let seq = NEXT_EXPORT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let display = clean_export_filename(name);
+    let path = android_saf_bridge::internal_data_dir()
+        .join("exports")
+        .join(seq.to_string())
+        .join(storage::safe_file_name(&display));
+    stage_export(path.clone(), &display, delivery, tab_id, requested);
+    path.to_string_lossy().into_owned()
+}
+
+/// Hands a path the suite is waiting for to an engine that asks where to save.
+fn claim_pending(tab_id: u64) -> Option<String> {
+    let mut q = staged_exports().lock().ok()?;
+    let item = q.iter_mut().find(|item| {
+        item.tab_id == tab_id
+            && item.claimable
+            && item.created_at.elapsed() < CLAIM_WINDOW
+            && !item.path.exists()
+    })?;
+    item.claimable = false;
+    Some(item.path.to_string_lossy().into_owned())
+}
+
+fn dialog_save_path(tab_id: u64, suggested_name: &str) -> String {
+    claim_pending(tab_id).unwrap_or_else(|| {
+        allocate_staged_export(suggested_name, ExportDelivery::SaveToDevice, tab_id, false)
+    })
+}
+
+fn write_download(tab_id: u64, name: &str, bytes: &[u8]) -> Result<(), String> {
+    match claim_pending(tab_id) {
+        Some(path) => fs::write(path, bytes).map_err(|e| e.to_string()),
+        None => android_saf_bridge::launch_save_picker(&clean_export_filename(name), bytes),
+    }
+}
+
+fn has_pending_exports() -> bool {
+    staged_exports().lock().map(|q| !q.is_empty()).unwrap_or(false)
+}
+
+fn has_pending_library_save(tab_id: u64) -> bool {
+    staged_exports()
+        .lock()
+        .map(|q| {
+            q.iter().any(|item| {
+                item.tab_id == tab_id && matches!(item.delivery, ExportDelivery::SaveToLibrary { .. })
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn cancel_exports_for_tab(tab_id: u64) {
+    if let Ok(mut q) = staged_exports().lock() {
+        q.retain(|item| item.tab_id != tab_id);
+    }
+    if let Ok(mut paths) = EDITOR_PATHS.lock() {
+        paths.retain(|(owner, _)| *owner != tab_id);
+    }
+    let _ = fs::remove_dir_all(work_root().join(format!("tab_{tab_id}")));
+}
+
+/// Takes the staged files that are complete or have timed out. With `force`,
+/// files are read without waiting for their size to settle (app is pausing).
+fn collect_exports(force: bool) -> Vec<ExportOutcome> {
+    let Ok(mut q) = staged_exports().lock() else { return Vec::new() };
+    let now = Instant::now();
+    let mut done = Vec::new();
+    let mut waiting = Vec::with_capacity(q.len());
+    for mut item in q.drain(..) {
+        let len = fs::metadata(&item.path).map(|m| m.len()).unwrap_or(0);
+        if len > 0 {
+            let settled = force
+                || matches!(item.seen, Some((l, since)) if l == len && now.duration_since(since) >= EXPORT_SETTLE);
+            if settled {
+                let read = fs::read(&item.path);
+                let _ = fs::remove_file(&item.path);
+                done.push(match read {
+                    Ok(bytes) => ExportOutcome::Ready(item, bytes),
+                    Err(_) => ExportOutcome::Failed(item),
+                });
+                continue;
+            }
+            if item.seen.map(|(l, _)| l) != Some(len) {
+                item.seen = Some((len, now));
+            }
+            waiting.push(item);
+        } else if now.duration_since(item.created_at) < EXPORT_TIMEOUT {
+            waiting.push(item);
+        } else {
+            let _ = fs::remove_file(&item.path);
+            if item.requested {
+                done.push(ExportOutcome::Failed(item));
+            }
+        }
+    }
+    *q = waiting;
+    done
+}
+
+/// Turns files left behind by a previous run into recovery snapshots, then
+/// clears the staging directories.
+fn rescue_unfinished_work(home: &UnifiedHomeState) {
+    if let Ok(dirs) = fs::read_dir(work_root()) {
+        for file in dirs
+            .flatten()
+            .filter_map(|d| fs::read_dir(d.path()).ok())
+            .flat_map(|files| files.flatten())
+        {
+            let Ok(name) = file.file_name().into_string() else { continue };
+            let Some(kind) = storage::split_name(&name).1.and_then(kind_for_extension) else { continue };
+            if let Ok(bytes) = fs::read(file.path()) {
+                if !bytes.is_empty() {
+                    home.write_recovery_snapshot(kind, &storage::unique_doc_id(), &name, &bytes);
                 }
             }
         }
     }
-    base.to_string()
+    let _ = fs::remove_dir_all(work_root());
+    let _ = fs::remove_dir_all(android_saf_bridge::internal_data_dir().join("exports"));
 }
 
-fn allocate_staged_export(name: &str, delivery: ExportDelivery) -> String {
-    let seq = NEXT_EXPORT_SEQ.fetch_add(1, Ordering::Relaxed);
-    let safe_name: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let dir = android_saf_bridge::internal_data_dir().join("exports");
-    let _ = fs::create_dir_all(&dir);
-    let path = dir.join(format!("ob_{seq}_{safe_name}"));
-    let _ = fs::remove_file(&path);
-    if let Ok(mut q) = staged_exports().lock() {
-        q.push(StagedExport {
-            path: path.clone(),
-            display_name: name.to_string(),
-            delivery,
-            created_at: Instant::now(),
-        });
+fn mime_for_name(name: &str) -> &'static str {
+    match storage::split_name(name).1.map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some("pptx") => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        Some("odt") => "application/vnd.oasis.opendocument.text",
+        Some("ods") => "application/vnd.oasis.opendocument.spreadsheet",
+        Some("odp") => "application/vnd.oasis.opendocument.presentation",
+        Some("pdf") => "application/pdf",
+        Some("txt") | Some("md") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("png") => "image/png",
+        _ => "application/octet-stream",
     }
-    path.to_string_lossy().into_owned()
 }
 
 fn build_unified_font_definitions() -> FontDefinitions {
@@ -356,7 +516,7 @@ fn build_unified_font_definitions() -> FontDefinitions {
         paths.sort();
         for path in paths {
             if let Ok(bytes) = fs::read(&path) {
-                if bytes.len() >= 4 {
+                if storage::looks_like_font(&bytes) {
                     let key = format!(
                         "user_font_{}",
                         path.file_name().and_then(|n| n.to_str()).unwrap_or("custom")
@@ -399,42 +559,29 @@ fn ensure_unified_fonts(ctx: &egui::Context, unified: &FontDefinitions) {
     }
 }
 
-fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
+fn build_word_app(tab_id: u64) -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
     let word_inbox: WordInbox = Arc::new(Mutex::new(Vec::new()));
     let mut word_services = WordServices::default();
     word_services.inbox = Some(word_inbox.clone());
-    word_services.open_async = Some(Box::new(|purpose: &str| {
-        android_saf_bridge::launch_open_picker(APP_DOC_BREAK, purpose, 0);
+    word_services.open_async = Some(Box::new(move |purpose: &str| {
+        launch_pick_for(Some(tab_id), APP_DOC_BREAK, purpose, 0);
     }));
-    word_services.file_dialog = Some(Box::new(|req: FileDialogRequest| {
+    word_services.file_dialog = Some(Box::new(move |req: FileDialogRequest| {
         let (tx, rx) = mpsc::channel::<FileDialogAnswer>();
         match req {
             FileDialogRequest::Save { name, .. } => {
-                let (save_name, delivery) = take_internal_delivery(SuiteKind::DocBreak)
-                    .unwrap_or_else(|| (name.clone(), ExportDelivery::SaveToDevice));
-                let path = allocate_staged_export(&save_name, delivery);
-                let _ = tx.send(Ok(vec![path]));
+                let _ = tx.send(Ok(vec![dialog_save_path(tab_id, &name)]));
             }
             FileDialogRequest::Open { purpose } | FileDialogRequest::OpenMany { purpose } => {
-                android_saf_bridge::launch_open_picker(APP_DOC_BREAK, &purpose, 0);
+                launch_pick_for(Some(tab_id), APP_DOC_BREAK, &purpose, 0);
                 let _ = tx.send(Ok(Vec::new()));
             }
         }
         rx
     }));
-    word_services.pick_save = Some(Box::new(|name: &str| {
-        let (save_name, delivery) = take_internal_delivery(SuiteKind::DocBreak)
-            .unwrap_or_else(|| (name.to_string(), ExportDelivery::SaveToDevice));
-        Some(allocate_staged_export(&save_name, delivery))
-    }));
-    word_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        if let Some((save_name, delivery)) = take_internal_delivery(SuiteKind::DocBreak) {
-            let staged = allocate_staged_export(&save_name, delivery);
-            let _ = fs::write(&staged, bytes);
-            return Ok(());
-        }
-        let clean = clean_export_filename(name);
-        android_saf_bridge::launch_save_picker(&clean, bytes)
+    word_services.pick_save = Some(Box::new(move |name: &str| Some(dialog_save_path(tab_id, name))));
+    word_services.download = Some(Box::new(move |name: &str, bytes: &[u8]| {
+        write_download(tab_id, name, bytes)
     }));
     word_services.print_native = Some(Box::new(|pdf_bytes: Vec<u8>, _settings, _collate, _opts| {
         let (tx, rx) = mpsc::channel();
@@ -451,6 +598,7 @@ fn build_word_app() -> (WordApp, mpsc::Sender<WordControlRequest>, WordInbox) {
 }
 
 fn build_grid_app(
+    tab_id: u64,
     sample_param: Option<&str>,
     title: &str,
 ) -> (SheetApp, GridInbox, Arc<Mutex<Option<GridInbox>>>) {
@@ -460,21 +608,22 @@ fn build_grid_app(
 
     let mut grid_services = GridServices::default();
     grid_services.inbox = Some(grid_inbox.clone());
-    grid_services.open_async = Some(Box::new(|| {
-        android_saf_bridge::launch_open_picker(APP_ECLIPSE_BREAK, "document", 0);
+    grid_services.open_async = Some(Box::new(move || {
+        launch_pick_for(Some(tab_id), APP_ECLIPSE_BREAK, "document", 0);
     }));
     grid_services.pick_picture_async = Some(Box::new(move |inbox: GridInbox| {
         if let Ok(mut slot) = pic_slot.lock() {
             *slot = Some(inbox);
         }
-        android_saf_bridge::launch_open_picker(APP_ECLIPSE_BREAK, "picture", 1);
+        launch_pick_for(Some(tab_id), APP_ECLIPSE_BREAK, "picture", 1);
     }));
-    grid_services.pick_save = Some(Box::new(|name: &str| {
-        Some(allocate_staged_export(name, ExportDelivery::SaveToDevice))
-    }));
-    grid_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        let clean = clean_export_filename(name);
-        let _ = android_saf_bridge::launch_save_picker(&clean, bytes);
+    grid_services.pick_save = Some(Box::new(move |name: &str| Some(dialog_save_path(tab_id, name))));
+    grid_services.download = Some(Box::new(move |name: &str, bytes: &[u8]| {
+        // Staged so that the suite can keep a library copy of saved workbooks.
+        let path = dialog_save_path(tab_id, name);
+        if fs::write(path, bytes).is_err() {
+            let _ = android_saf_bridge::launch_save_picker(&clean_export_filename(name), bytes);
+        }
     }));
 
     let mut gs = GridSession::new();
@@ -496,26 +645,16 @@ fn build_grid_app(
     (sheet, grid_inbox, grid_pic_inbox)
 }
 
-fn build_slide_app(ctx: &egui::Context) -> (SlideApp, mpsc::Sender<DeckControlRequest>, DeckInbox) {
+fn build_slide_app(tab_id: u64, ctx: &egui::Context) -> (SlideApp, mpsc::Sender<DeckControlRequest>, DeckInbox) {
     let deck_inbox: DeckInbox = Arc::new(Mutex::new(Vec::new()));
     let mut deck_services = DeckServices::default();
     deck_services.inbox = Some(deck_inbox.clone());
-    deck_services.open_async = Some(Box::new(|purpose: &str, req_id: u64| {
-        android_saf_bridge::launch_open_picker(APP_SLIDE_BREAK, purpose, req_id);
+    deck_services.open_async = Some(Box::new(move |purpose: &str, req_id: u64| {
+        launch_pick_for(Some(tab_id), APP_SLIDE_BREAK, purpose, req_id);
     }));
-    deck_services.pick_save = Some(Box::new(|name: &str| {
-        let (save_name, delivery) = take_internal_delivery(SuiteKind::SlideBreak)
-            .unwrap_or_else(|| (name.to_string(), ExportDelivery::SaveToDevice));
-        Some(allocate_staged_export(&save_name, delivery))
-    }));
-    deck_services.download = Some(Box::new(|name: &str, bytes: &[u8]| {
-        if let Some((save_name, delivery)) = take_internal_delivery(SuiteKind::SlideBreak) {
-            let staged = allocate_staged_export(&save_name, delivery);
-            let _ = fs::write(&staged, bytes);
-            return;
-        }
-        let clean = clean_export_filename(name);
-        let _ = android_saf_bridge::launch_save_picker(&clean, bytes);
+    deck_services.pick_save = Some(Box::new(move |name: &str| Some(dialog_save_path(tab_id, name))));
+    deck_services.download = Some(Box::new(move |name: &str, bytes: &[u8]| {
+        let _ = write_download(tab_id, name, bytes);
     }));
     deckcraft_ui_egui::install_ime_pass_hooks(ctx);
     let (deck_tx, deck_rx) = mpsc::channel::<DeckControlRequest>();
@@ -531,14 +670,20 @@ enum TabEngine {
 
 struct OpenTab {
     id: u64,
+    /// Library ID of the document; assigned even before the first save.
+    doc_id: String,
     title: String,
     kind: SuiteKind,
     engine: TabEngine,
+    /// Tracks edits that do not yet have a recovery snapshot.
+    clock: SnapshotClock,
+    /// Password protection was confirmed in a test save.
+    protected: bool,
 }
 
 impl OpenTab {
-    fn name_matches(&self, name: &str, kind: SuiteKind) -> bool {
-        self.kind == kind && self.title.eq_ignore_ascii_case(name)
+    fn file_name(&self) -> String {
+        storage::ensure_extension(&self.title, self.kind.ext())
     }
 }
 
@@ -682,10 +827,14 @@ struct OfficeBreakPcSuite {
     context_menu_pos: Option<Pos2>,
     touch_gestures: TouchGestureState,
     unified_fonts: FontDefinitions,
-    pending_post_open_export: Option<(u8, SuiteKind, String, ExportDelivery)>,
+    pending_post_open_export: Option<(Instant, u64, String, ExportDelivery)>,
     show_compact_tools: bool,
     pending_close_tab_idx: Option<usize>,
-    pending_save_and_close_tab_id: Option<(u64, u8)>,
+    /// Tab IDs, most recently shown first.
+    recent_tabs: Vec<u64>,
+    /// File and shortcut events held until the terms are accepted.
+    deferred_events: Vec<NativeBridgeEvent>,
+    flush_after_pause: bool,
     launch_started_at: Option<Instant>,
     applied_zoom: f32,
 }
@@ -695,13 +844,23 @@ impl OfficeBreakPcSuite {
         android_saf_bridge::init_android_bridge(&android_app);
         molten_gpu::init_molten_gpu(cc);
 
+        android_saf_bridge::set_wake_context(cc.egui_ctx.clone());
+
         let data_dir = android_saf_bridge::internal_data_dir();
-        sync_unified_document_fonts(&data_dir);
+        // The Activity copies fonts in the background and writes this marker when done.
+        // Without it (first start) the UserFontsChanged event triggers the first scan.
+        let fonts_ready = data_dir.join(".local/share/fonts/.version").is_file();
+        sync_unified_document_fonts(&data_dir, fonts_ready);
+        spawn_system_font_loading(cc.egui_ctx.clone());
 
         let unified_fonts = build_unified_font_definitions();
         cc.egui_ctx.set_fonts(unified_fonts.clone());
 
-        let home = UnifiedHomeState::load(data_dir);
+        let mut home = UnifiedHomeState::load(data_dir);
+        rescue_unfinished_work(&home);
+        if home.status_banner.is_none() && !home.recovery_entries().is_empty() {
+            home.status_banner = Some("Unsaved work from an earlier session is listed under Recover.".into());
+        }
         let show_home = home.options.start_on_home || !home.options.accepted_terms_v1;
 
         let mut suite = Self {
@@ -722,13 +881,15 @@ impl OfficeBreakPcSuite {
             pending_post_open_export: None,
             show_compact_tools: false,
             pending_close_tab_idx: None,
-            pending_save_and_close_tab_id: None,
+            recent_tabs: Vec::new(),
+            deferred_events: Vec::new(),
+            flush_after_pause: false,
             launch_started_at: Some(Instant::now()),
             applied_zoom: 1.0,
         };
 
         if !show_home {
-            let _ = suite.open_new_tab(SuiteKind::DocBreak, "Document.docx".into(), Some("blank"), false, &cc.egui_ctx);
+            suite.create_document(SuiteKind::DocBreak, "Document.docx", "blank", false, &cc.egui_ctx);
         }
         suite
     }
@@ -787,27 +948,99 @@ impl OfficeBreakPcSuite {
         self.tabs.get_mut(idx)
     }
 
+    fn notify(&mut self, message: impl Into<String>) {
+        self.home.status_banner = Some(message.into());
+    }
+
+    fn tab_index(&self, tab_id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == tab_id)
+    }
+
+    fn tab_index_for_doc(&self, doc_id: &str) -> Option<usize> {
+        self.tabs.iter().position(|t| t.doc_id == doc_id)
+    }
+
+    fn open_tab_names(&self) -> Vec<String> {
+        self.tabs.iter().map(|t| t.title.clone()).collect()
+    }
+
+    fn touch_recent(&mut self, tab_id: u64) {
+        if self.recent_tabs.first() != Some(&tab_id) {
+            self.recent_tabs.retain(|id| *id != tab_id);
+            self.recent_tabs.insert(0, tab_id);
+        }
+    }
+
+    /// The tab that actions for a module apply to: the one shown most recently.
+    /// Its name is displayed next to those actions.
+    fn target_tab(&self, kind: SuiteKind) -> Option<usize> {
+        self.recent_tabs
+            .iter()
+            .filter_map(|id| self.tab_index(*id))
+            .find(|&i| self.tabs[i].kind == kind)
+    }
+
+    fn show_tab(&mut self, idx: usize) {
+        let Some(tab) = self.tabs.get(idx) else { return };
+        let (id, kind, title) = (tab.id, tab.kind, tab.title.clone());
+        self.active_tab_idx = Some(idx);
+        self.show_home = false;
+        self.context_menu_pos = None;
+        self.show_compact_tools = false;
+        self.home.sidebar_open_compact = false;
+        self.home.active_export_kind = kind;
+        self.home.active_doc_name = title;
+        self.touch_recent(id);
+    }
+
+    fn has_free_tab(&mut self) -> bool {
+        if self.tabs.len() < MAX_TABS {
+            return true;
+        }
+        self.notify(format!(
+            "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
+        ));
+        self.show_home = true;
+        false
+    }
+
+    /// Opens a new document from a template, with a name nothing else uses.
+    fn create_document(
+        &mut self,
+        kind: SuiteKind,
+        wanted_name: &str,
+        template_param: &str,
+        is_theme: bool,
+        ctx: &egui::Context,
+    ) {
+        let name = self.home.unique_doc_name(wanted_name, &self.open_tab_names());
+        self.open_new_tab(kind, name, storage::unique_doc_id(), Some(template_param), is_theme, ctx);
+    }
+
+    fn launch_import_picker(&mut self) {
+        if self.has_free_tab() {
+            launch_pick_for(None, -1, "document", 0);
+        }
+    }
+
     fn open_new_tab(
         &mut self,
         kind: SuiteKind,
         title: String,
+        doc_id: String,
         template_param: Option<&str>,
         is_theme: bool,
         ctx: &egui::Context,
-    ) -> bool {
-        if self.tabs.len() >= MAX_TABS {
-            self.home.status_banner = Some(format!(
-                "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
-            ));
-            self.show_home = true;
-            return false;
+    ) -> Option<u64> {
+        if !self.has_free_tab() {
+            return None;
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
 
         let engine = match kind {
             SuiteKind::DocBreak => {
-                let (word, tx, inbox) = build_word_app();
+                let (word, tx, inbox) = build_word_app(id);
                 if let Some(param) = template_param {
                     let (req, _) = WordControlRequest::new(
                         "engine.execute",
@@ -819,11 +1052,11 @@ impl OfficeBreakPcSuite {
             }
             SuiteKind::EclipseBreak => {
                 let sample = template_param.filter(|p| *p != "blank");
-                let (sheet, inbox, pic_inbox) = build_grid_app(sample, &title);
+                let (sheet, inbox, pic_inbox) = build_grid_app(id, sample, &title);
                 TabEngine::Sheet(sheet, inbox, pic_inbox)
             }
             SuiteKind::SlideBreak => {
-                let (slide, tx, inbox) = build_slide_app(ctx);
+                let (slide, tx, inbox) = build_slide_app(id, ctx);
                 if let Some(param) = template_param {
                     let params = if param.is_empty() {
                         json!({})
@@ -842,106 +1075,131 @@ impl OfficeBreakPcSuite {
             }
         };
 
-        let final_title = if template_param.is_some() {
-            self.home.register_created_doc(&title, kind, "General")
-        } else {
-            title
-        };
         let dark = self.resolve_dark_for_kind(kind);
         let mut new_tab = OpenTab {
             id,
-            title: final_title.clone(),
+            doc_id,
+            title,
             kind,
             engine,
+            clock: SnapshotClock::default(),
+            protected: false,
         };
         Self::apply_theme_to_tab(&mut new_tab, dark, ctx);
         self.tabs.push(new_tab);
-        let new_idx = self.tabs.len() - 1;
-        self.active_tab_idx = Some(new_idx);
-        self.show_home = false;
-        self.home.active_export_kind = kind;
-        self.home.active_doc_name = final_title;
+        self.show_tab(self.tabs.len() - 1);
         ctx.request_repaint();
-        true
+        Some(id)
     }
 
-    fn open_bytes_in_new_or_active_tab(
+    /// Shows the tab holding `doc_id`, or opens one and loads `bytes` into it.
+    fn open_with_content(
         &mut self,
         kind: SuiteKind,
+        doc_id: String,
         name: String,
         bytes: Vec<u8>,
         ctx: &egui::Context,
-    ) {
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".pdf") || bytes.starts_with(b"%PDF-") {
-            self.home.status_banner = Some("This file is inaccessible by Office Break.".into());
-            self.show_home = true;
-            return;
+    ) -> Option<u64> {
+        if let Some(idx) = self.tab_index_for_doc(&doc_id) {
+            self.show_tab(idx);
+            return Some(self.tabs[idx].id);
         }
-        // If user imported an image while an editor tab is open, insert it into the active tab!
-        let is_img = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].iter().any(|e| lower.ends_with(e));
-        if is_img && !bytes.is_empty() {
+        let tab_id = self.open_new_tab(kind, name.clone(), doc_id, None, false, ctx)?;
+        if !bytes.is_empty() {
             if let Some(tab) = self.active_tab_mut() {
                 match &mut tab.engine {
                     TabEngine::Word(_, _, inbox) => {
                         if let Ok(mut q) = inbox.lock() {
                             q.push((name, bytes));
                         }
-                        self.show_home = false;
-                        return;
+                    }
+                    TabEngine::Sheet(_, inbox, _) => {
+                        if let Ok(mut q) = inbox.lock() {
+                            q.push((name, bytes));
+                        }
+                    }
+                    TabEngine::Slide(slide, _, _) => {
+                        // DeckCraft drops inbox files whose id was not registered by begin_external_file (id: 0).
+                        // open_or_insert_bytes registers an internal id and parses the PPTX/POTX archive directly.
+                        slide.open_or_insert_bytes(&name, &bytes);
+                    }
+                }
+            }
+        }
+        Some(tab_id)
+    }
+
+    /// Handles a file that came from outside the app.
+    fn open_imported_file(
+        &mut self,
+        kind: SuiteKind,
+        name: String,
+        bytes: Vec<u8>,
+        requester: Option<u64>,
+        ctx: &egui::Context,
+    ) {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".pdf") || bytes.starts_with(b"%PDF-") {
+            self.notify("This file is inaccessible by Office Break.");
+            self.show_home = true;
+            return;
+        }
+        // An imported picture goes into the editor that asked for it.
+        let is_img = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].iter().any(|e| lower.ends_with(e));
+        if is_img && !bytes.is_empty() {
+            let target = match requester {
+                Some(id) => self.tab_index(id),
+                None => self.active_tab_idx,
+            };
+            if requester.is_some() && target.is_none() {
+                self.notify("The document that asked for this picture has been closed.");
+                return;
+            }
+            if let Some(idx) = target {
+                let inserted = match &mut self.tabs[idx].engine {
+                    TabEngine::Word(_, _, inbox) => {
+                        if let Ok(mut q) = inbox.lock() {
+                            q.push((name.clone(), bytes.clone()));
+                        }
+                        true
                     }
                     TabEngine::Slide(slide, _, _) => {
                         // DeckCraft drops inbox files whose id it did not issue itself via begin_external_file.
                         // Deliver straight to SlideApp so the picture is inserted onto the active slide.
                         slide.open_or_insert_bytes(&name, &bytes);
-                        self.show_home = false;
-                        return;
+                        true
                     }
-                    _ => {}
+                    TabEngine::Sheet(_, _, _) => false,
+                };
+                if inserted {
+                    self.tabs[idx].clock.note_edit(Instant::now());
+                    self.show_tab(idx);
+                    return;
                 }
             }
         }
-        // If already open in a tab, switch straight to it
-        if let Some(existing_idx) = self.tabs.iter().position(|t| t.name_matches(&name, kind)) {
-            self.active_tab_idx = Some(existing_idx);
-            self.show_home = false;
-            return;
-        }
-        if !bytes.is_empty() {
-            self.home.upsert_library_doc(&name, kind, "General", &bytes);
-        }
-        if !self.open_new_tab(kind, name.clone(), None, false, ctx) {
-            return;
-        }
-        if bytes.is_empty() {
-            return;
-        }
-        if let Some(tab) = self.active_tab_mut() {
-            match &mut tab.engine {
-                TabEngine::Word(_, _, inbox) => {
-                    if let Ok(mut q) = inbox.lock() {
-                        q.push((name, bytes));
-                    }
-                }
-                TabEngine::Sheet(_, inbox, _) => {
-                    if let Ok(mut q) = inbox.lock() {
-                        q.push((name, bytes));
-                    }
-                }
-                TabEngine::Slide(slide, _, _) => {
-                    // DeckCraft drops inbox files whose id was not registered by begin_external_file (id: 0).
-                    // open_or_insert_bytes registers an internal id and parses the PPTX/POTX archive directly.
-                    slide.open_or_insert_bytes(&name, &bytes);
+        let (doc_id, stored_name) = if bytes.is_empty() {
+            (storage::unique_doc_id(), name)
+        } else {
+            match self.home.import_library_doc(&name, kind, "", &bytes) {
+                Ok(entry) => entry,
+                Err(err) => {
+                    self.notify(format!("Opened \"{name}\" but could not keep a copy: {err}"));
+                    (storage::unique_doc_id(), name)
                 }
             }
-        }
+        };
+        self.open_with_content(kind, doc_id, stored_name, bytes, ctx);
     }
 
     fn close_tab(&mut self, idx: usize) {
         if idx >= self.tabs.len() {
             return;
         }
-        self.tabs.remove(idx);
+        let closed = self.tabs.remove(idx);
+        cancel_exports_for_tab(closed.id);
+        self.recent_tabs.retain(|id| *id != closed.id);
         if self.tabs.is_empty() {
             self.active_tab_idx = None;
             self.show_home = true;
@@ -954,121 +1212,261 @@ impl OfficeBreakPcSuite {
         }
     }
 
-    fn trigger_recovery_snapshot_for_tab(&self, tab: &OpenTab) {
-        let fname = if tab.title.contains('.') {
-            tab.title.clone()
-        } else {
-            format!("{}.{}", tab.title, tab.kind.ext())
-        };
-        match &tab.engine {
-            TabEngine::Word(_, tx, _) => {
-                let staged = allocate_staged_export(&fname, ExportDelivery::RecoveryOnly(SuiteKind::DocBreak));
-                let (req, _) = WordControlRequest::new(
-                    "engine.execute",
-                    json!({ "command": "file.saveAs", "params": { "path": staged } }),
-                );
-                let _ = tx.send(req);
-            }
-            TabEngine::Slide(_, tx, _) => {
-                let staged = allocate_staged_export(&fname, ExportDelivery::RecoveryOnly(SuiteKind::SlideBreak));
-                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
-                let _ = tx.send(req);
-            }
-            TabEngine::Sheet(_, _, _) => {}
+    /// Closes a tab and throws away its unsaved work.
+    fn discard_tab(&mut self, idx: usize) {
+        if let Some(tab) = self.tabs.get(idx) {
+            self.home.remove_recovery(&tab.doc_id);
         }
+        self.close_tab(idx);
     }
 
-    fn save_tab_to_library(&mut self, idx: usize) {
+    fn send_to_tab(&self, idx: usize, command: &str, params: serde_json::Value) {
         let Some(tab) = self.tabs.get(idx) else { return };
-        let kind = tab.kind;
-        let fname = if tab.title.contains('.') {
-            tab.title.clone()
-        } else {
-            format!("{}.{}", tab.title, kind.ext())
-        };
-        let tag = self.home.tag_filter.clone().unwrap_or_else(|| "General".into());
+        let body = json!({ "command": command, "params": params });
         match &tab.engine {
             TabEngine::Word(_, tx, _) => {
-                queue_internal_delivery(kind, fname.clone(), ExportDelivery::SaveToLibrary(kind, tag));
-                let (req, _) = WordControlRequest::new(
-                    "engine.execute",
-                    json!({ "command": "file.saveAs", "params": {} }),
-                );
+                let (req, _) = WordControlRequest::new("engine.execute", body);
                 let _ = tx.send(req);
             }
             TabEngine::Slide(_, tx, _) => {
-                queue_internal_delivery(kind, fname.clone(), ExportDelivery::SaveToLibrary(kind, tag.clone()));
-                let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
-                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
-                let _ = tx.send(req);
-            }
-            TabEngine::Sheet(_, _, _) => {
-                self.home.status_banner = Some("Use Eclipse Break File → Save As to export your workbook.".into());
-            }
-        }
-    }
-
-    fn send_cmd_to_active_or_kind(&self, kind: SuiteKind, command: &str, params: serde_json::Value) {
-        let target = self
-            .active_tab_idx
-            .and_then(|i| self.tabs.get(i))
-            .filter(|t| t.kind == kind)
-            .or_else(|| self.tabs.iter().find(|t| t.kind == kind));
-        let Some(tab) = target else { return };
-        match &tab.engine {
-            TabEngine::Word(_, tx, _) => {
-                let (req, _) = WordControlRequest::new(
-                    "engine.execute",
-                    json!({ "command": command, "params": params }),
-                );
-                let _ = tx.send(req);
-            }
-            TabEngine::Slide(_, tx, _) => {
-                let (req, _) = DeckControlRequest::new(
-                    "engine.execute",
-                    json!({ "command": command, "params": params }),
-                );
+                let (req, _) = DeckControlRequest::new("engine.execute", body);
                 let _ = tx.send(req);
             }
             TabEngine::Sheet(_, _, _) => {}
         }
     }
 
-    fn drain_staged_exports(&mut self) {
+    /// Asks the editor in `idx` to write a file at `path`; the extension picks the format.
+    fn send_write(&self, idx: usize, path: &str) {
+        let Some(tab) = self.tabs.get(idx) else { return };
+        let ext = storage::split_name(path).1.map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+        match &tab.engine {
+            TabEngine::Word(_, _, _) => {
+                let command = match ext.as_str() {
+                    "pdf" => "file.exportPdf",
+                    "png" => "file.exportPng",
+                    _ => "file.saveAs",
+                };
+                self.send_to_tab(idx, command, json!({ "path": path }));
+            }
+            TabEngine::Slide(_, tx, _) => {
+                let method = if ext == "pptx" { "app.save" } else { "app.export" };
+                let (req, _) = DeckControlRequest::new(method, json!({ "path": path }));
+                let _ = tx.send(req);
+            }
+            TabEngine::Sheet(_, _, _) => {}
+        }
+    }
+
+    fn request_export(&mut self, idx: usize, name: &str, delivery: ExportDelivery) {
+        let Some(tab) = self.tabs.get(idx) else { return };
+        let path = allocate_staged_export(name, delivery, tab.id, true);
+        self.send_write(idx, &path);
+    }
+
+    fn request_library_save(&mut self, idx: usize, close_after: bool, tag: String) {
+        let Some(tab) = self.tabs.get(idx) else { return };
+        if tab.kind == SuiteKind::EclipseBreak {
+            self.notify("To save a workbook, use File → Save As inside Eclipse Break.");
+            return;
+        }
+        let name = tab.file_name();
+        let path = working_path(tab.id, &name);
+        stage_export(
+            path.clone(),
+            &name,
+            ExportDelivery::SaveToLibrary { tag, close_after },
+            tab.id,
+            true,
+        );
+        self.send_write(idx, &path.to_string_lossy());
+        self.tabs[idx].clock.mark_clean();
+        self.notify(format!("Saving \"{name}\"…"));
+    }
+
+    fn request_snapshot(&mut self, idx: usize) {
+        let Some(tab) = self.tabs.get(idx) else { return };
+        // Workbooks have no snapshot support; a pending save already covers the rest.
+        if tab.kind == SuiteKind::EclipseBreak || has_pending_library_save(tab.id) {
+            return;
+        }
+        let name = tab.file_name();
+        let path = working_path(tab.id, &name);
+        stage_export(path.clone(), &name, ExportDelivery::Recovery, tab.id, true);
+        self.send_write(idx, &path.to_string_lossy());
+        self.tabs[idx].clock.mark_clean();
+    }
+
+    fn run_autosave(&mut self, ctx: &egui::Context) {
+        if !self.home.options.autosave_projects {
+            return;
+        }
+        let now = Instant::now();
+        for idx in 0..self.tabs.len() {
+            if self.tabs[idx].clock.due(now, AUTOSAVE_IDLE, AUTOSAVE_MAX_WAIT) {
+                self.request_snapshot(idx);
+            }
+        }
+        if self
+            .tabs
+            .iter()
+            .any(|t| t.kind != SuiteKind::EclipseBreak && t.clock.is_dirty())
+        {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
+    /// A file appearing at an editor path that nothing is waiting for was saved
+    /// from inside the editor, so it belongs in the library.
+    fn adopt_editor_saves(&mut self) {
+        let Ok(paths) = EDITOR_PATHS.lock() else { return };
         let Ok(mut q) = staged_exports().lock() else { return };
-        let mut remaining = Vec::with_capacity(q.len());
-        for item in q.drain(..) {
-            if let Ok(bytes) = fs::read(&item.path) {
-                if !bytes.is_empty() {
-                    let _ = fs::remove_file(&item.path);
-                    match item.delivery {
-                        ExportDelivery::SaveToLibrary(kind, tag) => {
-                            self.home.upsert_library_doc(&item.display_name, kind, &tag, &bytes);
-                            self.home.write_recovery_snapshot(kind, &item.display_name, &bytes);
-                        }
-                        ExportDelivery::RecoveryOnly(kind) => {
-                            self.home.write_recovery_snapshot(kind, &item.display_name, &bytes);
-                        }
-                        ExportDelivery::SaveToDevice => {
-                            let _ = android_saf_bridge::launch_save_picker(&item.display_name, &bytes);
-                        }
-                        ExportDelivery::ShareSheet(mime) => {
-                            let _ = android_saf_bridge::launch_share_file(&item.display_name, &mime, &bytes);
-                        }
-                        ExportDelivery::PrintPdf => {
-                            let _ = android_saf_bridge::launch_print_pdf(&item.display_name, &bytes);
+        for (tab_id, path) in paths.iter() {
+            let Some(idx) = self.tab_index(*tab_id) else { continue };
+            let written = fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+            if written && !q.iter().any(|item| item.path == *path) {
+                let tab_name = self.tabs[idx].file_name();
+                let saved_name = path.file_name().and_then(|n| n.to_str()).unwrap_or(&tab_name);
+                let extension = |name: &str| storage::split_name(name).1.map(|e| e.to_ascii_lowercase());
+                // Another format must not replace the tab's library copy.
+                let (display_name, delivery) = if extension(saved_name) == extension(&tab_name) {
+                    (tab_name.clone(), ExportDelivery::SaveToLibrary { tag: String::new(), close_after: false })
+                } else {
+                    (saved_name.to_string(), ExportDelivery::SaveToDevice)
+                };
+                q.push(StagedExport {
+                    path: path.clone(),
+                    display_name,
+                    delivery,
+                    tab_id: *tab_id,
+                    created_at: Instant::now(),
+                    requested: true,
+                    claimable: false,
+                    seen: None,
+                });
+            }
+        }
+    }
+
+    fn drain_staged_exports(&mut self, force: bool) {
+        self.adopt_editor_saves();
+        for outcome in collect_exports(force) {
+            match outcome {
+                ExportOutcome::Ready(item, bytes) => self.deliver_export(item, bytes),
+                ExportOutcome::Failed(item) => self.export_failed(item),
+            }
+        }
+    }
+
+    fn export_failed(&mut self, item: StagedExport) {
+        if let Some(idx) = self.tab_index(item.tab_id) {
+            if matches!(item.delivery, ExportDelivery::SaveToLibrary { .. } | ExportDelivery::Recovery) {
+                self.tabs[idx].clock.note_edit(Instant::now());
+            }
+        }
+        let name = item.display_name;
+        self.notify(match item.delivery {
+            ExportDelivery::SaveToLibrary { .. } => {
+                format!("\"{name}\" was NOT saved: the editor produced no file. The tab is still open.")
+            }
+            ExportDelivery::Recovery => format!("Could not make a recovery copy of \"{name}\"."),
+            ExportDelivery::VerifyProtection => {
+                format!("Could not confirm password protection for \"{name}\". Treat it as unprotected.")
+            }
+            _ => format!("Could not export \"{name}\": the editor produced no file."),
+        });
+    }
+
+    fn deliver_export(&mut self, item: StagedExport, bytes: Vec<u8>) {
+        let idx = self.tab_index(item.tab_id);
+        let name = item.display_name;
+        let is_docx = name.to_ascii_lowercase().ends_with(".docx");
+        match item.delivery {
+            ExportDelivery::SaveToLibrary { tag, close_after } => {
+                let Some(idx) = idx else { return };
+                let tab = &self.tabs[idx];
+                let (doc_id, title, kind, protected) =
+                    (tab.doc_id.clone(), tab.file_name(), tab.kind, tab.protected);
+                match self.home.save_library_doc(&doc_id, &title, kind, &tag, &bytes) {
+                    Ok(stored) => {
+                        self.home.remove_recovery(&doc_id);
+                        self.tabs[idx].title = stored.clone();
+                        if protected && is_docx && !storage::is_ole_compound(&bytes) {
+                            self.notify(format!("Saved \"{stored}\", but this copy is NOT password protected."));
+                        } else {
+                            self.notify(format!("Saved \"{stored}\" to My documents."));
+                            if close_after && !self.tabs[idx].clock.is_dirty() {
+                                self.close_tab(idx);
+                            }
                         }
                     }
-                    continue;
+                    Err(err) => {
+                        self.tabs[idx].clock.note_edit(Instant::now());
+                        self.notify(format!("\"{title}\" was NOT saved: {err}. The tab is still open."));
+                    }
                 }
             }
-            if item.created_at.elapsed().as_secs() < 15 {
-                remaining.push(item);
-            } else {
-                let _ = fs::remove_file(&item.path);
+            ExportDelivery::Recovery => {
+                let Some(idx) = idx else { return };
+                let tab = &self.tabs[idx];
+                if tab.protected && is_docx && !storage::is_ole_compound(&bytes) {
+                    self.notify("Recovery copy skipped: it would not have been password protected.");
+                } else if !self.home.write_recovery_snapshot(tab.kind, &tab.doc_id, &name, &bytes) {
+                    self.tabs[idx].clock.note_edit(Instant::now());
+                    self.notify(format!("Could not write a recovery copy of \"{name}\". Check free storage."));
+                }
+            }
+            ExportDelivery::SaveToDevice => {
+                if let Some(idx) = idx {
+                    if self.tabs[idx].kind == SuiteKind::EclipseBreak && name.to_ascii_lowercase().ends_with(".xlsx") {
+                        self.keep_workbook_copy(idx, &name, &bytes);
+                    }
+                }
+                if let Err(err) = android_saf_bridge::launch_save_picker(&name, &bytes) {
+                    self.notify(format!("Save failed: {err}"));
+                }
+            }
+            ExportDelivery::ShareSheet(mime) => {
+                if let Err(err) = android_saf_bridge::launch_share_file(&name, &mime, &bytes) {
+                    self.notify(format!("Sharing failed: {err}"));
+                }
+            }
+            ExportDelivery::PrintPdf => {
+                if let Err(err) = android_saf_bridge::launch_print_pdf(&name, &bytes) {
+                    self.notify(format!("Printing failed: {err}"));
+                }
+            }
+            ExportDelivery::VerifyProtection => {
+                let Some(idx) = idx else { return };
+                if storage::is_ole_compound(&bytes) {
+                    self.tabs[idx].protected = true;
+                    self.home.remove_recovery(&self.tabs[idx].doc_id);
+                    self.notify(format!(
+                        "Password protection confirmed for \"{}\". Save it to My documents to replace the unprotected copy.",
+                        self.tabs[idx].title
+                    ));
+                } else {
+                    self.notify(format!(
+                        "Password protection did NOT apply to \"{}\". It would be saved without a password.",
+                        self.tabs[idx].title
+                    ));
+                }
             }
         }
-        *q = remaining;
+    }
+
+    /// Records a workbook saved from Eclipse Break so it can be reopened.
+    fn keep_workbook_copy(&mut self, idx: usize, saved_name: &str, bytes: &[u8]) {
+        // A workbook imported as CSV or ODS keeps that entry and gets a new one.
+        if !self.tabs[idx].title.to_ascii_lowercase().ends_with(".xlsx") {
+            self.tabs[idx].doc_id = storage::unique_doc_id();
+            self.tabs[idx].title = saved_name.to_string();
+        }
+        let (doc_id, title) = (self.tabs[idx].doc_id.clone(), self.tabs[idx].title.clone());
+        match self.home.save_library_doc(&doc_id, &title, SuiteKind::EclipseBreak, "", bytes) {
+            Ok(stored) => self.tabs[idx].title = stored,
+            Err(err) => self.notify(format!("Could not keep a copy in My documents: {err}")),
+        }
     }
 
     fn handle_back_pressed(&mut self) {
@@ -1102,11 +1500,23 @@ impl OfficeBreakPcSuite {
     }
 
     fn process_bridge_events(&mut self, ctx: &egui::Context) {
-        let events = android_saf_bridge::drain_events();
+        let mut events = android_saf_bridge::drain_events();
+        let accepted = self.home.options.accepted_terms_v1;
+        if accepted && !self.deferred_events.is_empty() {
+            let mut held = std::mem::take(&mut self.deferred_events);
+            held.append(&mut events);
+            events = held;
+        }
         if events.is_empty() {
             return;
         }
         for ev in events {
+            if !accepted
+                && matches!(ev, NativeBridgeEvent::SwitchApp(_) | NativeBridgeEvent::FileOpened { .. })
+            {
+                self.deferred_events.push(ev);
+                continue;
+            }
             match ev {
                 NativeBridgeEvent::BackPressed => {
                     self.handle_back_pressed();
@@ -1116,13 +1526,21 @@ impl OfficeBreakPcSuite {
                 }
                 NativeBridgeEvent::UserFontsChanged => {
                     let data_dir = android_saf_bridge::internal_data_dir();
-                    sync_unified_document_fonts(&data_dir);
+                    sync_unified_document_fonts(&data_dir, true);
                     self.unified_fonts = build_unified_font_definitions();
                     ctx.set_fonts(self.unified_fonts.clone());
                     ctx.request_repaint();
                 }
                 NativeBridgeEvent::AppPaused => {
-                    // Flush library index & options silently without triggering external SAF save dialogs
+                    // Snapshot unsaved work and flush the library without opening any dialogs.
+                    if self.home.options.autosave_projects {
+                        for idx in 0..self.tabs.len() {
+                            if self.tabs[idx].clock.is_dirty() {
+                                self.request_snapshot(idx);
+                            }
+                        }
+                    }
+                    self.flush_after_pause = true;
                     self.home.save_index();
                     self.home.save_options();
                 }
@@ -1132,12 +1550,11 @@ impl OfficeBreakPcSuite {
                         APP_SLIDE_BREAK => SuiteKind::SlideBreak,
                         _ => SuiteKind::DocBreak,
                     };
-                    if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
-                        self.active_tab_idx = Some(idx);
-                        self.show_home = false;
+                    if let Some(idx) = self.target_tab(kind) {
+                        self.show_tab(idx);
                     } else {
                         let title = format!("Document.{}", kind.ext());
-                        self.open_new_tab(kind, title, Some("blank"), false, ctx);
+                        self.create_document(kind, &title, "blank", false, ctx);
                     }
                 }
                 NativeBridgeEvent::FileOpened {
@@ -1151,14 +1568,36 @@ impl OfficeBreakPcSuite {
                         APP_SLIDE_BREAK => SuiteKind::SlideBreak,
                         _ => SuiteKind::DocBreak,
                     };
+                    let requester = take_pick_requester();
                     if req_id > 0 {
                         let lower = name.to_ascii_lowercase();
                         let is_presentation = lower.ends_with(".pptx")
                             || lower.ends_with(".potx")
                             || lower.ends_with(".ppt")
                             || lower.ends_with(".odp");
-                        if let Some(tab) = self.active_tab_mut() {
-                            match &mut tab.engine {
+                        let target = match requester {
+                            Some(id) => self.tab_index(id),
+                            None => self.active_tab_idx,
+                        };
+                        if requester.is_some() && target.is_none() {
+                            self.notify("The document that asked for this file has been closed.");
+                            continue;
+                        }
+                        if let Some(idx) = target {
+                            if matches!(self.tabs[idx].engine, TabEngine::Slide(..)) && is_presentation {
+                                // The editor replaces its content with this file, so the tab
+                                // must stop saving over the previous document.
+                                let (doc_id, stored) = self
+                                    .home
+                                    .import_library_doc(&name, SuiteKind::SlideBreak, "", &bytes)
+                                    .unwrap_or_else(|_| (storage::unique_doc_id(), name.clone()));
+                                let tab = &mut self.tabs[idx];
+                                tab.doc_id = doc_id;
+                                tab.title = stored;
+                                tab.clock.mark_clean();
+                                tab.protected = false;
+                            }
+                            match &mut self.tabs[idx].engine {
                                 TabEngine::Sheet(_, _, pic_slot) if req_id == 1 => {
                                     if let Ok(mut s) = pic_slot.lock() {
                                         if let Some(pinbox) = s.take() {
@@ -1170,9 +1609,6 @@ impl OfficeBreakPcSuite {
                                     }
                                 }
                                 TabEngine::Slide(_, _, inbox) => {
-                                    if is_presentation {
-                                        tab.title = name.clone();
-                                    }
                                     if let Ok(mut q) = inbox.lock() {
                                         q.push(DeckInboxEvent::File(DeckInboxFile { id: req_id, name, bytes }));
                                     }
@@ -1182,11 +1618,16 @@ impl OfficeBreakPcSuite {
                             }
                         }
                     }
-                    self.open_bytes_in_new_or_active_tab(kind, name, bytes, ctx);
+                    self.open_imported_file(kind, name, bytes, requester, ctx);
                 }
                 NativeBridgeEvent::FileCancelled { app_hint, req_id } => {
+                    let requester = take_pick_requester();
                     if app_hint == APP_SLIDE_BREAK {
-                        if let Some(tab) = self.active_tab_mut() {
+                        let target = match requester {
+                            Some(id) => self.tab_index(id),
+                            None => self.active_tab_idx,
+                        };
+                        if let Some(tab) = target.and_then(|i| self.tabs.get(i)) {
                             if let TabEngine::Slide(_, _, inbox) = &tab.engine {
                                 if let Ok(mut q) = inbox.lock() {
                                     q.push(DeckInboxEvent::Cancelled { id: req_id });
@@ -1200,15 +1641,61 @@ impl OfficeBreakPcSuite {
         ctx.request_repaint();
     }
 
+    /// The tab that the Home screen's actions for `kind` apply to, with a
+    /// message when there is none.
+    fn require_target(&mut self, kind: SuiteKind) -> Option<usize> {
+        let target = self.target_tab(kind);
+        if target.is_none() {
+            self.notify(format!("Open a {} document first.", kind.label()));
+        }
+        target
+    }
+
+    /// Sends a library document somewhere as PDF, opening it first if needed.
+    fn export_library_pdf(
+        &mut self,
+        doc: LibraryDoc,
+        bytes: Vec<u8>,
+        delivery: ExportDelivery,
+        ctx: &egui::Context,
+    ) {
+        if doc.kind == SuiteKind::EclipseBreak {
+            self.notify("Open the workbook and use the Eclipse Break File menu for PDF or printing.");
+            return;
+        }
+        let stem = storage::split_name(&doc.name).0;
+        let pdf_name = format!("{stem}.pdf");
+        if let Some(idx) = self.tab_index_for_doc(&doc.id) {
+            self.request_export(idx, &pdf_name, delivery);
+            self.notify(format!("Preparing \"{}\"…", doc.name));
+        } else if bytes.is_empty() {
+            self.notify(format!("\"{}\" has no saved content yet.", doc.name));
+        } else {
+            let name = doc.name.clone();
+            if let Some(tab_id) = self.open_with_content(doc.kind, doc.id, doc.name, bytes, ctx) {
+                // Give the editor time to load the file before asking for the PDF.
+                let due = Instant::now() + Duration::from_millis(800);
+                self.pending_post_open_export = Some((due, tab_id, pdf_name, delivery));
+                self.show_home = true;
+                self.notify(format!("Preparing \"{name}\"…"));
+            }
+        }
+    }
+
     fn handle_home_action(&mut self, action: HomeAction, ctx: &egui::Context) {
         match action {
             HomeAction::None => {}
             HomeAction::ThemesChanged => {
                 self.apply_themes_to_all_tabs(ctx);
             }
-            HomeAction::DocDeleted { name, kind } => {
-                if let Some(idx) = self.tabs.iter().position(|t| t.name_matches(&name, kind)) {
+            HomeAction::DocDeleted { id } => {
+                if let Some(idx) = self.tab_index_for_doc(&id) {
                     self.close_tab(idx);
+                }
+            }
+            HomeAction::DocRenamed { id, name } => {
+                if let Some(idx) = self.tab_index_for_doc(&id) {
+                    self.tabs[idx].title = name;
                 }
             }
             HomeAction::ReloadUserFonts => {
@@ -1222,238 +1709,130 @@ impl OfficeBreakPcSuite {
                 is_theme,
                 title,
             } => {
-                self.open_new_tab(kind, title, Some(param), is_theme, ctx);
+                self.create_document(kind, &title, param, is_theme, ctx);
             }
             HomeAction::OpenLibraryDoc { doc, bytes } => {
-                self.open_bytes_in_new_or_active_tab(doc.kind, doc.name, bytes, ctx);
+                self.open_with_content(doc.kind, doc.id, doc.name, bytes, ctx);
             }
-            HomeAction::RestoreRecovery { kind, name, bytes } => {
-                self.open_bytes_in_new_or_active_tab(kind, name, bytes, ctx);
-            }
-            HomeAction::ImportFromSaf => {
-                if self.tabs.len() >= MAX_TABS {
-                    self.home.status_banner = Some(format!(
-                        "Maximum {MAX_TABS} open tabs reached — close an open tab before importing."
-                    ));
-                } else {
-                    android_saf_bridge::launch_open_picker(-1, "document", 0);
-                }
-            }
-            HomeAction::ExportFormat { kind, ext, title } => {
-                if !self.tabs.iter().any(|t| t.kind == kind) {
-                    self.home.status_banner = Some(format!("Open a {} document tab first before exporting.", kind.label()));
+            HomeAction::RestoreRecovery { kind, name, path } => {
+                let Ok(bytes) = fs::read(&path) else {
+                    self.notify("Could not read the recovery copy.");
+                    return;
+                };
+                if !self.has_free_tab() {
                     return;
                 }
-                let stem = std::path::Path::new(&title)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Document");
-                let out_name = format!("{stem}.{ext}");
-                match kind {
-                    SuiteKind::DocBreak => {
-                        let out_path = allocate_staged_export(&out_name, ExportDelivery::SaveToDevice);
-                        if ext == "pdf" {
-                            self.send_cmd_to_active_or_kind(kind, "file.exportPdf", json!({ "path": out_path }));
-                        } else if ext == "png" {
-                            self.send_cmd_to_active_or_kind(kind, "file.exportPng", json!({ "path": out_path }));
-                        } else {
-                            self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({ "path": out_path }));
-                        }
+                let (stem, ext) = storage::split_name(&name);
+                let wanted = format!("{stem} (recovered).{}", ext.unwrap_or_else(|| kind.ext()));
+                match self.home.import_library_doc(&wanted, kind, "", &bytes) {
+                    Ok((doc_id, stored)) => {
+                        // The content is now safe in the library.
+                        UnifiedHomeState::remove_recovery_file(&path);
+                        self.open_with_content(kind, doc_id, stored, bytes, ctx);
                     }
-                    SuiteKind::EclipseBreak => {
-                        if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
-                            self.active_tab_idx = Some(idx);
-                            self.show_home = false;
-                        }
-                    }
-                    SuiteKind::SlideBreak => {
-                        let out_path = allocate_staged_export(&out_name, ExportDelivery::SaveToDevice);
-                        if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
-                            if let TabEngine::Slide(_, tx, _) = &tab.engine {
-                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": out_path }));
-                                let _ = tx.send(req);
-                            }
-                        }
+                    Err(err) => self.notify(format!("Could not restore: {err}")),
+                }
+            }
+            HomeAction::ImportFromSaf => {
+                self.launch_import_picker();
+            }
+            HomeAction::ShowEditor(kind) => {
+                if let Some(idx) = self.require_target(kind) {
+                    self.show_tab(idx);
+                }
+            }
+            HomeAction::ExportFormat { kind, ext } => {
+                if let Some(idx) = self.require_target(kind) {
+                    if kind == SuiteKind::EclipseBreak {
+                        self.show_tab(idx);
+                    } else {
+                        let title = self.tabs[idx].file_name();
+                        let name = format!("{}.{ext}", storage::split_name(&title).0);
+                        self.request_export(idx, &name, ExportDelivery::SaveToDevice);
+                        self.notify(format!("Exporting \"{name}\"…"));
                     }
                 }
             }
             HomeAction::ShareNativeDoc { doc, bytes } => {
-                let open_idx = self
-                    .tabs
-                    .iter()
-                    .position(|t| t.kind == doc.kind && t.title == doc.name)
-                    .or_else(|| self.tabs.iter().position(|t| t.kind == doc.kind));
-
-                if let Some(idx) = open_idx {
-                    self.active_tab_idx = Some(idx);
-                    match doc.kind {
-                        SuiteKind::DocBreak => {
-                            let staged = allocate_staged_export(&doc.name, ExportDelivery::SaveToDevice);
-                            self.send_cmd_to_active_or_kind(doc.kind, "file.saveAs", json!({ "path": staged }));
-                            self.home.status_banner = Some(format!("Saving '{}' via Android Files...", doc.name));
-                        }
-                        SuiteKind::SlideBreak => {
-                            let staged = allocate_staged_export(&doc.name, ExportDelivery::SaveToDevice);
-                            if let TabEngine::Slide(_, tx, _) = &self.tabs[idx].engine {
-                                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
-                                let _ = tx.send(req);
+                match self.tab_index_for_doc(&doc.id) {
+                    Some(idx) if doc.kind != SuiteKind::EclipseBreak => {
+                        self.request_export(idx, &doc.name, ExportDelivery::SaveToDevice);
+                        self.notify(format!("Saving \"{}\" via Android Files…", doc.name));
+                    }
+                    open => {
+                        if bytes.is_empty() {
+                            self.notify(format!("\"{}\" has no saved content yet.", doc.name));
+                        } else {
+                            if open.is_some() {
+                                self.notify("Using the last saved copy. Save the workbook first to include newer changes.");
                             }
-                            self.home.status_banner = Some(format!("Saving '{}' via Android Files...", doc.name));
-                        }
-                        SuiteKind::EclipseBreak => {
-                            if !bytes.is_empty() {
-                                let _ = android_saf_bridge::launch_save_picker(&doc.name, &bytes);
-                            } else {
-                                self.show_home = false;
-                                self.home.status_banner = Some("Use File → Save As inside Eclipse Break to save your workbook.".into());
+                            if let Err(err) = android_saf_bridge::launch_save_picker(&doc.name, &bytes) {
+                                self.notify(format!("Save failed: {err}"));
                             }
                         }
                     }
-                } else if !bytes.is_empty() {
-                    if let Err(e) = android_saf_bridge::launch_save_picker(&doc.name, &bytes) {
-                        self.home.status_banner = Some(format!("Save failed: {e}"));
+                }
+            }
+            HomeAction::SendToApp { doc, bytes } => {
+                let mime = mime_for_name(&doc.name);
+                match self.tab_index_for_doc(&doc.id) {
+                    Some(idx) if doc.kind != SuiteKind::EclipseBreak => {
+                        self.request_export(idx, &doc.name, ExportDelivery::ShareSheet(mime.into()));
+                        self.notify(format!("Preparing \"{}\"…", doc.name));
                     }
-                } else {
-                    self.home.status_banner = Some(format!("Open '{}' first so it can be saved.", doc.name));
+                    open => {
+                        if bytes.is_empty() {
+                            self.notify(format!("\"{}\" has no saved content yet.", doc.name));
+                        } else {
+                            if open.is_some() {
+                                self.notify("Sharing the last saved copy. Save the workbook first to include newer changes.");
+                            }
+                            if let Err(err) = android_saf_bridge::launch_share_file(&doc.name, mime, &bytes) {
+                                self.notify(format!("Sharing failed: {err}"));
+                            }
+                        }
+                    }
                 }
             }
             HomeAction::ShareLibraryDocAsPdf { doc, bytes } => {
-                let stem = std::path::Path::new(&doc.name)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Document");
-                let pdf_name = format!("{stem}.pdf");
-                let open_idx = self
-                    .tabs
-                    .iter()
-                    .position(|t| t.kind == doc.kind && t.title == doc.name)
-                    .or_else(|| self.tabs.iter().position(|t| t.kind == doc.kind));
-
-                if doc.kind == SuiteKind::EclipseBreak {
-                    if let Some(idx) = open_idx {
-                        self.active_tab_idx = Some(idx);
-                        self.show_home = false;
-                    } else if !bytes.is_empty() {
-                        self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
-                    }
-                    self.home.status_banner = Some("Opened workbook — use File → Export PDF in Eclipse Break.".into());
-                } else if let Some(idx) = open_idx {
-                    self.active_tab_idx = Some(idx);
-                    let staged = allocate_staged_export(&pdf_name, ExportDelivery::SaveToDevice);
-                    match doc.kind {
-                        SuiteKind::DocBreak => {
-                            self.send_cmd_to_active_or_kind(doc.kind, "file.exportPdf", json!({ "path": staged }));
-                        }
-                        SuiteKind::SlideBreak => {
-                            if let TabEngine::Slide(_, tx, _) = &self.tabs[idx].engine {
-                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": staged }));
-                                let _ = tx.send(req);
-                            }
-                        }
-                        SuiteKind::EclipseBreak => {}
-                    }
-                    self.home.status_banner = Some(format!("Exporting '{}' to PDF...", doc.name));
-                } else if !bytes.is_empty() {
-                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
-                    self.show_home = true;
-                    self.pending_post_open_export = Some((2, doc.kind, pdf_name, ExportDelivery::SaveToDevice));
-                    self.home.status_banner = Some(format!("Converting '{}' to PDF...", doc.name));
-                } else {
-                    self.home.status_banner = Some(format!("Open '{}' first to export it as PDF.", doc.name));
-                }
+                self.export_library_pdf(doc, bytes, ExportDelivery::SaveToDevice, ctx);
             }
             HomeAction::PrintLibraryDoc { doc, bytes } => {
-                let stem = std::path::Path::new(&doc.name)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Document");
-                let pdf_name = format!("{stem}.pdf");
-                let open_idx = self
-                    .tabs
-                    .iter()
-                    .position(|t| t.kind == doc.kind && t.title == doc.name)
-                    .or_else(|| self.tabs.iter().position(|t| t.kind == doc.kind));
-
-                if doc.kind == SuiteKind::EclipseBreak {
-                    if let Some(idx) = open_idx {
-                        self.active_tab_idx = Some(idx);
-                        self.show_home = false;
-                    } else if !bytes.is_empty() {
-                        self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
-                    }
-                    self.home.status_banner = Some("Opened workbook — use File → Print in Eclipse Break.".into());
-                } else if let Some(idx) = open_idx {
-                    self.active_tab_idx = Some(idx);
-                    let staged = allocate_staged_export(&pdf_name, ExportDelivery::PrintPdf);
-                    match doc.kind {
-                        SuiteKind::DocBreak => {
-                            self.send_cmd_to_active_or_kind(doc.kind, "file.exportPdf", json!({ "path": staged }));
-                        }
-                        SuiteKind::SlideBreak => {
-                            if let TabEngine::Slide(_, tx, _) = &self.tabs[idx].engine {
-                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": staged }));
-                                let _ = tx.send(req);
-                            }
-                        }
-                        SuiteKind::EclipseBreak => {}
-                    }
-                    self.home.status_banner = Some(format!("Preparing '{}' for Print Preview...", doc.name));
-                } else if !bytes.is_empty() {
-                    self.open_bytes_in_new_or_active_tab(doc.kind, doc.name.clone(), bytes, ctx);
-                    self.show_home = true;
-                    self.pending_post_open_export = Some((2, doc.kind, pdf_name, ExportDelivery::PrintPdf));
-                    self.home.status_banner = Some(format!("Preparing '{}' for Print Preview...", doc.name));
-                } else {
-                    self.home.status_banner = Some(format!("Open '{}' first to print it.", doc.name));
-                }
+                self.export_library_pdf(doc, bytes, ExportDelivery::PrintPdf, ctx);
             }
             HomeAction::PrintActiveDoc(kind) => {
-                if kind == SuiteKind::DocBreak {
-                    self.send_cmd_to_active_or_kind(kind, "file.print", json!({}));
-                }
-                if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
-                    self.active_tab_idx = Some(idx);
-                    self.show_home = false;
+                if let Some(idx) = self.require_target(kind) {
+                    if kind == SuiteKind::DocBreak {
+                        self.send_to_tab(idx, "file.print", json!({}));
+                    }
+                    self.show_tab(idx);
                 }
             }
-            HomeAction::SaveActiveToLibrary { kind, name, tag } => {
-                if !self.tabs.iter().any(|t| t.kind == kind) {
-                    self.home.status_banner = Some(format!("Open a {} tab first to save it to My documents.", kind.label()));
-                    return;
+            HomeAction::SaveActiveToLibrary { kind, tag } => {
+                if let Some(idx) = self.require_target(kind) {
+                    self.request_library_save(idx, false, tag);
                 }
-                let fname = if name.contains('.') { name } else { format!("{name}.{}", kind.ext()) };
-                match kind {
-                    SuiteKind::DocBreak => {
-                        queue_internal_delivery(kind, fname, ExportDelivery::SaveToLibrary(kind, tag));
-                        self.send_cmd_to_active_or_kind(kind, "file.saveAs", json!({}));
-                    }
-                    SuiteKind::SlideBreak => {
-                        queue_internal_delivery(kind, fname.clone(), ExportDelivery::SaveToLibrary(kind, tag.clone()));
-                        let staged = allocate_staged_export(&fname, ExportDelivery::SaveToLibrary(kind, tag));
-                        if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
-                            if let TabEngine::Slide(_, tx, _) = &tab.engine {
-                                let (req, _) = DeckControlRequest::new("app.save", json!({ "path": staged }));
-                                let _ = tx.send(req);
-                            }
-                        }
-                    }
-                    SuiteKind::EclipseBreak => {
-                        self.home.status_banner = Some("Use Eclipse Break File → Save As to export your workbook.".into());
+            }
+            HomeAction::SaveActiveToDevice(kind) => {
+                if let Some(idx) = self.require_target(kind) {
+                    if kind == SuiteKind::EclipseBreak {
+                        self.show_tab(idx);
+                        self.notify("Use File → Save As inside Eclipse Break.");
+                    } else {
+                        let name = self.tabs[idx].file_name();
+                        self.request_export(idx, &name, ExportDelivery::SaveToDevice);
                     }
                 }
             }
-            HomeAction::SaveActiveToDevice(kind) => match kind {
-                SuiteKind::DocBreak | SuiteKind::SlideBreak => self.send_cmd_to_active_or_kind(kind, "file.save", json!({})),
-                SuiteKind::EclipseBreak => {
-                    if let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
-                        self.active_tab_idx = Some(idx);
-                        self.show_home = false;
-                    }
-                }
-            },
             HomeAction::EncryptDoc(pw) => {
-                self.send_cmd_to_active_or_kind(SuiteKind::DocBreak, "file.encrypt", json!({ "password": pw }));
-                self.home.status_banner = Some("Password protection applied to active Doc Break document.".into());
+                if let Some(idx) = self.require_target(SuiteKind::DocBreak) {
+                    self.send_to_tab(idx, "file.encrypt", json!({ "password": pw }));
+                    // Confirm with a test save rather than assuming the command worked.
+                    let title = self.tabs[idx].file_name();
+                    let name = format!("{}.docx", storage::split_name(&title).0);
+                    self.request_export(idx, &name, ExportDelivery::VerifyProtection);
+                    self.notify(format!("Applying a password to \"{title}\"…"));
+                }
             }
             HomeAction::UpdateDocProperties {
                 title,
@@ -1462,19 +1841,89 @@ impl OfficeBreakPcSuite {
                 keywords,
                 category,
             } => {
-                self.send_cmd_to_active_or_kind(
-                    SuiteKind::DocBreak,
-                    "file.properties",
-                    json!({
-                        "title": title,
-                        "subject": subject,
-                        "author": author,
-                        "keywords": keywords,
-                        "category": category,
-                    }),
-                );
-                self.home.status_banner = Some("Updated document properties.".into());
+                if let Some(idx) = self.require_target(SuiteKind::DocBreak) {
+                    self.send_to_tab(
+                        idx,
+                        "file.properties",
+                        json!({
+                            "title": title,
+                            "subject": subject,
+                            "author": author,
+                            "keywords": keywords,
+                            "category": category,
+                        }),
+                    );
+                    self.tabs[idx].clock.note_edit(Instant::now());
+                    let name = self.tabs[idx].title.clone();
+                    self.notify(format!("Sent the properties to \"{name}\". Save it to keep them."));
+                }
             }
+        }
+    }
+
+    /// Suite-level hardware keyboard shortcuts (ideal for OnePlus Pad 3 + external keyboard).
+    /// Runs before the editors draw so they cannot consume these keys first.
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let (kb_save, kb_close, kb_next_tab, kb_prev_tab, kb_new) = ctx.input_mut(|i| {
+            // Shifted combinations such as Ctrl+Shift+S stay with the editor.
+            let plain = !i.modifiers.shift;
+            let save = plain && i.consume_key(Modifiers::COMMAND, Key::S);
+            let close = plain && i.consume_key(Modifiers::COMMAND, Key::W);
+            let prev = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab);
+            let next = !prev && i.consume_key(Modifiers::COMMAND, Key::Tab);
+            let new_doc = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
+            (save, close, next, prev, new_doc)
+        });
+        if kb_save && !self.show_home {
+            if let Some(idx) = self.active_tab_idx {
+                let tag = self.home.tag_filter.clone().unwrap_or_default();
+                self.request_library_save(idx, false, tag);
+            }
+        }
+        if kb_close && !self.show_home {
+            if let Some(idx) = self.active_tab_idx {
+                self.pending_close_tab_idx = Some(idx);
+            }
+        }
+        if (kb_next_tab || kb_prev_tab) && self.tabs.len() > 1 {
+            let len = self.tabs.len();
+            let cur = self.active_tab_idx.unwrap_or(0);
+            let next_idx = if kb_prev_tab { (cur + len - 1) % len } else { (cur + 1) % len };
+            self.show_tab(next_idx);
+        }
+        if kb_new {
+            self.show_home = true;
+            self.home.show_create_modal = true;
+            self.home.sidebar_open_compact = false;
+            self.show_compact_tools = false;
+        }
+    }
+
+    /// Save and export messages must be visible while editing, not only on Home.
+    fn render_editor_notice(&mut self, ctx: &egui::Context, bottom_pad: f32) {
+        self.home.tick_banner(ctx);
+        let Some(message) = self.home.status_banner.clone() else { return };
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 24.0).clamp(240.0, 520.0);
+        let pos = pos2(screen.left() + 12.0, (screen.bottom() - bottom_pad - 84.0).max(80.0));
+        let tier = self.home.effective_silica_tier();
+        let mut dismiss = false;
+        Area::new(Id::unique("ob_editor_notice"))
+            .fixed_pos(pos)
+            .order(Order::Foreground)
+            .show(ctx, |ui| {
+                SilicaPalette::from_tier(tier).floating_bar_frame().show(ui, |bar| {
+                    bar.set_max_width(width);
+                    bar.horizontal_wrapped(|h| {
+                        h.label(RichText::new(message).size(12.5).color(Color32::WHITE));
+                        if h.small_button("Dismiss").clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+            });
+        if dismiss {
+            self.home.status_banner = None;
         }
     }
 
@@ -1524,7 +1973,9 @@ impl OfficeBreakPcSuite {
                                 if kind == SuiteKind::DocBreak || kind == SuiteKind::SlideBreak {
                                     if h.button(RichText::new("Comment").size(12.5).color(c)).clicked() {
                                         let cmd = if kind == SuiteKind::SlideBreak { "insert.comment" } else { "review.newComment" };
-                                        self.send_cmd_to_active_or_kind(kind, cmd, json!({}));
+                                        if let Some(idx) = self.active_tab_idx {
+                                            self.send_to_tab(idx, cmd, json!({}));
+                                        }
                                         dismiss = true;
                                     }
                                 }
@@ -1552,7 +2003,17 @@ impl OfficeBreakPcSuite {
 impl eframe::App for OfficeBreakPcSuite {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_bridge_events(ctx);
-        self.drain_staged_exports();
+        self.drain_staged_exports(false);
+        self.run_autosave(ctx);
+        if !self.show_home {
+            if let Some(id) = self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| t.id) {
+                self.touch_recent(id);
+            }
+        }
+        for kind in [SuiteKind::DocBreak, SuiteKind::EclipseBreak, SuiteKind::SlideBreak] {
+            let name = self.target_tab(kind).map(|i| self.tabs[i].title.clone());
+            self.home.export_targets[kind as usize] = name;
+        }
 
         if let Some(pos) = self.touch_gestures.context_menu_trigger.take() {
             self.context_menu_pos = Some(pos);
@@ -1592,36 +2053,21 @@ impl eframe::App for OfficeBreakPcSuite {
                 TabEngine::Slide(d, _, _) => d.logic(ctx),
             }
         }
-        if let Some((tab_id, delay)) = self.pending_save_and_close_tab_id.take() {
-            if delay > 0 {
-                self.pending_save_and_close_tab_id = Some((tab_id, delay - 1));
+        if std::mem::take(&mut self.flush_after_pause) {
+            // The app may not get another frame, so collect what the editors just wrote.
+            self.drain_staged_exports(true);
+        }
+        if let Some((due, tab_id, name, delivery)) = self.pending_post_open_export.take() {
+            if Instant::now() < due {
+                self.pending_post_open_export = Some((due, tab_id, name, delivery));
+                ctx.request_repaint_after(Duration::from_millis(100));
+            } else if let Some(idx) = self.tab_index(tab_id) {
+                self.request_export(idx, &name, delivery);
                 ctx.request_repaint();
-            } else if let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) {
-                self.close_tab(pos);
             }
         }
-        if let Some((delay, kind, pdf_name, delivery)) = self.pending_post_open_export.take() {
-            if delay > 0 {
-                self.pending_post_open_export = Some((delay - 1, kind, pdf_name, delivery));
-                ctx.request_repaint();
-            } else {
-                let staged = allocate_staged_export(&pdf_name, delivery);
-                match kind {
-                    SuiteKind::DocBreak => {
-                        self.send_cmd_to_active_or_kind(kind, "file.exportPdf", json!({ "path": staged }));
-                    }
-                    SuiteKind::SlideBreak => {
-                        if let Some(tab) = self.tabs.iter().find(|t| t.kind == SuiteKind::SlideBreak) {
-                            if let TabEngine::Slide(_, tx, _) = &tab.engine {
-                                let (req, _) = DeckControlRequest::new("app.export", json!({ "path": staged }));
-                                let _ = tx.send(req);
-                            }
-                        }
-                    }
-                    SuiteKind::EclipseBreak => {}
-                }
-                ctx.request_repaint();
-            }
+        if has_pending_exports() {
+            ctx.request_repaint_after(Duration::from_millis(150));
         }
         ensure_unified_fonts(ctx, &self.unified_fonts);
     }
@@ -1636,7 +2082,22 @@ impl eframe::App for OfficeBreakPcSuite {
                 raw.events.extend(self.pending_synthetic_events.drain(..));
             }
             self.touch_gestures.process_raw_input(raw, self.draw_mode_active);
+            // Anything that can change a document counts; scrolling gestures were removed above.
+            let may_edit = raw.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Text(_)
+                        | Event::Paste(_)
+                        | Event::Cut
+                        | Event::Ime(_)
+                        | Event::Key { pressed: true, .. }
+                        | Event::PointerButton { pressed: false, .. }
+                )
+            });
             if let Some(tab) = self.active_tab_mut() {
+                if may_edit {
+                    tab.clock.note_edit(Instant::now());
+                }
                 match &mut tab.engine {
                     TabEngine::Word(w, _, _) => w.raw_input_hook(ctx, raw),
                     TabEngine::Sheet(s, _, _) => s.raw_input_hook(ctx, raw),
@@ -1648,8 +2109,11 @@ impl eframe::App for OfficeBreakPcSuite {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let zoom = self.applied_zoom.max(0.46);
-        let top_inset_dp = android_saf_bridge::inset_top_dp().clamp(18, 32) as f32;
-        let top_pad = (top_inset_dp / zoom).round().clamp(18.0, 60.0) as i8;
+        if self.home.options.accepted_terms_v1 {
+            self.handle_shortcuts(ui.ctx());
+        }
+        let top_inset_dp = android_saf_bridge::inset_top_dp().clamp(18, 64) as f32;
+        let top_pad = (top_inset_dp / zoom).round().clamp(18.0, 120.0) as i8;
         let screen_rect = ui.ctx().content_rect();
         let screen_w = screen_rect.width();
         let is_phone = android_saf_bridge::is_phone_device();
@@ -1660,6 +2124,9 @@ impl eframe::App for OfficeBreakPcSuite {
         if !is_phone {
             self.home.sidebar_open_compact = false;
         }
+        // Phones: keep the suite's own controls near 36 dp even when the editor is scaled down.
+        let touch = if is_phone { (36.0 / zoom).round().clamp(28.0, 64.0) } else { 28.0 };
+        let close_size = if is_phone { vec2(touch * 0.9, touch * 0.9) } else { vec2(22.0, 20.0) };
         let tier = self.home.effective_silica_tier();
         let pal = SilicaPalette::from_tier(tier);
         if self.show_home {
@@ -1704,7 +2171,7 @@ impl eframe::App for OfficeBreakPcSuite {
                         } else {
                             Color32::from_rgb(30, 41, 59)
                         })
-                        .min_size(vec2(30.0, 28.0))
+                        .min_size(vec2(touch.max(30.0), touch))
                         .corner_radius(CornerRadius::same(10));
                         if h.add(menu_btn).clicked() {
                             self.home.sidebar_open_compact = !self.home.sidebar_open_compact;
@@ -1726,7 +2193,7 @@ impl eframe::App for OfficeBreakPcSuite {
                     } else {
                         Color32::from_rgb(24, 33, 56)
                     })
-                    .min_size(vec2(home_min_w, 28.0))
+                    .min_size(vec2(home_min_w, touch))
                     .corner_radius(CornerRadius::same(14));
                     if h.add(home_btn).clicked() {
                         self.show_home = true;
@@ -1736,11 +2203,11 @@ impl eframe::App for OfficeBreakPcSuite {
 
                     // Strictly reserve width for right-side controls so the middle tab strip
                     // clips cleanly and NEVER overlaps Home or right-side buttons.
-                    let right_reserve = if is_compact { 42.0 } else { 316.0 };
+                    let right_reserve = if is_compact { touch + 14.0 } else { 316.0 };
                     let mid_w = (h.available_width() - right_reserve).max(48.0);
 
                     h.allocate_ui_with_layout(
-                        vec2(mid_w, 30.0),
+                        vec2(mid_w, (touch + 2.0).max(close_size.y + 10.0)),
                         Layout::left_to_right(Align::Center),
                         |mid| {
                             ScrollArea::horizontal()
@@ -1766,9 +2233,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                                     .clicked()
                                                 {
                                                     let name = format!("Document.{}", kind.ext());
-                                                    self.home.sidebar_open_compact = false;
-                                                    self.show_compact_tools = false;
-                                                    self.open_new_tab(kind, name, Some("blank"), false, th.ctx());
+                                                    self.create_document(kind, &name, "blank", false, th.ctx());
                                                 }
                                             }
                                         } else {
@@ -1804,13 +2269,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                                                     .sense(egui::Sense::click_and_drag()),
                                                             );
                                                             if title_resp.clicked() {
-                                                                self.active_tab_idx = Some(i);
-                                                                self.show_home = false;
-                                                                self.context_menu_pos = None;
-                                                                self.show_compact_tools = false;
-                                                                self.home.sidebar_open_compact = false;
-                                                                self.home.active_export_kind = tab_kind;
-                                                                self.home.active_doc_name = tab_title.clone();
+                                                                self.show_tab(i);
                                                             }
                                                             if title_resp.drag_started() {
                                                                 self.dragging_tab_id = Some(tab_id);
@@ -1833,7 +2292,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                                                     )
                                                                     .fill(Color32::from_rgb(38, 52, 84))
                                                                     .corner_radius(CornerRadius::same(10))
-                                                                    .min_size(vec2(22.0, 20.0)),
+                                                                    .min_size(close_size),
                                                                 )
                                                                 .clicked()
                                                             {
@@ -1869,7 +2328,7 @@ impl eframe::App for OfficeBreakPcSuite {
                             } else {
                                 Color32::from_rgb(30, 41, 59)
                             })
-                            .min_size(vec2(34.0, 28.0))
+                            .min_size(vec2(touch.max(34.0), touch))
                             .corner_radius(CornerRadius::same(10));
                             if rt.add(tools_btn).clicked() {
                                 self.show_compact_tools = !self.show_compact_tools;
@@ -1915,14 +2374,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                 self.show_home = true;
                             }
                             if rt.add(egui::Button::new(RichText::new("Open").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
-                                if self.tabs.len() >= MAX_TABS {
-                                    self.home.status_banner = Some(format!(
-                                        "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
-                                    ));
-                                    self.show_home = true;
-                                } else {
-                                    android_saf_bridge::launch_open_picker(-1, "document", 0);
-                                }
+                                self.launch_import_picker();
                             }
                         }
                     });
@@ -1943,6 +2395,17 @@ impl eframe::App for OfficeBreakPcSuite {
                 }
             });
         let top_bar_bottom = top_resp.response.rect.bottom();
+        // Keep content clear of the navigation bar and the on-screen keyboard.
+        let bottom_pad = (android_saf_bridge::inset_bottom_dp().max(android_saf_bridge::inset_ime_dp()) as f32
+            / zoom)
+            .round();
+        if bottom_pad >= 1.0 {
+            egui::Panel::bottom("ob_system_bottom_inset")
+                .exact_size(bottom_pad)
+                .resizable(false)
+                .frame(egui::Frame::NONE.fill(top_bg))
+                .show(ui, |_| {});
+        }
 
         if is_compact && self.show_compact_tools {
             let pop_w = (screen_w - 20.0).min(290.0);
@@ -1958,14 +2421,7 @@ impl eframe::App for OfficeBreakPcSuite {
                             h.spacing_mut().item_spacing = vec2(6.0, 6.0);
                             let btn_col = Color32::from_rgb(226, 232, 240);
                             if h.add(egui::Button::new(RichText::new("Open").size(12.5).color(btn_col)).corner_radius(CornerRadius::same(8))).clicked() {
-                                if self.tabs.len() >= MAX_TABS {
-                                    self.home.status_banner = Some(format!(
-                                        "Maximum {MAX_TABS} open tabs reached — close an open tab before opening another."
-                                    ));
-                                    self.show_home = true;
-                                } else {
-                                    android_saf_bridge::launch_open_picker(-1, "document", 0);
-                                }
+                                self.launch_import_picker();
                                 dismiss_tools = true;
                             }
                             if h.add(egui::Button::new(RichText::new("PDF").size(12.5).color(btn_col)).corner_radius(CornerRadius::same(8))).clicked() {
@@ -2028,6 +2484,9 @@ impl eframe::App for OfficeBreakPcSuite {
             self.android_app.hide_soft_input(true);
         }
 
+        if !self.home.options.accepted_terms_v1 {
+            self.show_home = true;
+        }
         if self.show_home || self.active_tab_idx.is_none() {
             let act = self.home.ui(ui);
             self.handle_home_action(act, ui.ctx());
@@ -2038,47 +2497,11 @@ impl eframe::App for OfficeBreakPcSuite {
                 TabEngine::Slide(d, _, _) => d.ui(ui),
             }
             self.render_context_mini_bar(ui.ctx());
+            self.render_editor_notice(ui.ctx(), bottom_pad);
         }
-        // Suite-level hardware keyboard shortcuts (ideal for OnePlus Pad 3 + external keyboard)
-        let (kb_save, kb_close, kb_next_tab, kb_prev_tab, kb_new) = ui.ctx().input_mut(|i| {
-            let save = i.consume_key(Modifiers::COMMAND, Key::S);
-            let close = i.consume_key(Modifiers::COMMAND, Key::W);
-            let prev = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab);
-            let next = !prev && i.consume_key(Modifiers::COMMAND, Key::Tab);
-            let new_doc = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
-            (save, close, next, prev, new_doc)
-        });
-        if kb_save && !self.show_home {
-            if let Some(idx) = self.active_tab_idx {
-                self.save_tab_to_library(idx);
-            }
-        }
-        if kb_close && !self.show_home {
-            if let Some(idx) = self.active_tab_idx {
-                self.pending_close_tab_idx = Some(idx);
-            }
-        }
-        if (kb_next_tab || kb_prev_tab) && self.tabs.len() > 1 {
-            let len = self.tabs.len();
-            let cur = self.active_tab_idx.unwrap_or(0);
-            let next_idx = if kb_prev_tab { (cur + len - 1) % len } else { (cur + 1) % len };
-            self.active_tab_idx = Some(next_idx);
-            self.show_home = false;
-            self.context_menu_pos = None;
-            self.home.active_export_kind = self.tabs[next_idx].kind;
-            self.home.active_doc_name = self.tabs[next_idx].title.clone();
-        }
-        if kb_new {
-            self.show_home = true;
-            self.home.show_create_modal = true;
-            self.home.sidebar_open_compact = false;
-            self.show_compact_tools = false;
-        }
-
         // Unsaved-changes Close Tab confirmation modal (Molten Silica Foreground)
         if let Some(target_idx) = self.pending_close_tab_idx {
             if target_idx < self.tabs.len() {
-                let tab_id = self.tabs[target_idx].id;
                 let tab_title = self.tabs[target_idx].title.clone();
                 let tab_kind = self.tabs[target_idx].kind;
                 let max_w = (ui.ctx().content_rect().width() - 24.0).clamp(260.0, 380.0);
@@ -2148,12 +2571,13 @@ impl eframe::App for OfficeBreakPcSuite {
                     });
 
                 if do_save_close {
-                    self.save_tab_to_library(target_idx);
-                    self.pending_save_and_close_tab_id = Some((tab_id, 10));
+                    // The tab closes only once the file is confirmed on disk.
+                    let tag = self.home.tag_filter.clone().unwrap_or_default();
+                    self.request_library_save(target_idx, true, tag);
                     self.pending_close_tab_idx = None;
                     ui.ctx().request_repaint();
                 } else if do_discard_close {
-                    self.close_tab(target_idx);
+                    self.discard_tab(target_idx);
                     self.pending_close_tab_idx = None;
                 } else if do_cancel {
                     self.pending_close_tab_idx = None;
@@ -2172,6 +2596,17 @@ impl eframe::App for OfficeBreakPcSuite {
             if !still_showing {
                 self.launch_started_at = None;
             }
+        }
+
+        // Android has its own clipboard, so forward text the interface copied.
+        let copied = ui.ctx().output(|o| {
+            o.commands.iter().rev().find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        if let Some(text) = copied {
+            android_saf_bridge::clipboard_set(&text);
         }
 
         ensure_unified_fonts(ui.ctx(), &self.unified_fonts);

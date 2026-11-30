@@ -1,3 +1,21 @@
+## [3.6.8] — Audit fixes (compile and device testing pending)
+
+### Fixed
+- Saving: documents are identified by ID, so saving, autosave and export act on the right tab. Saves are written safely, never replace another document with the same name, and report failures. A tab closes only after its file is saved.
+- Autosave for Doc Break and Slide Break writes recovery copies after a pause in editing and when the app is paused. Spreadsheets are not covered.
+- The library list has a backup and is rebuilt from the files if damaged. Recovery lists each document.
+- Password protection is confirmed with a test save.
+- Pending "save to device" files survive the app being restarted while the file picker is open.
+- Copy to the Android clipboard, "Send to another app", font import and removal, and the terms screen.
+- Large files are streamed with a limit based on free memory. System fonts load in the background, the Home animation stops when idle, and phone controls and screen insets are adjusted.
+
+### Changed
+- Debug builds use the application ID suffix `.debug`; the committed debug keystore is gone.
+- Files from `file://` links are no longer accepted.
+- The version is read from `native/officebreak-rust/Cargo.toml`.
+- CI: engines are fetched by `scripts/fetch_engines.sh`, only the publish job can write to the repository, and tests and lint failures fail the run.
+- Font license records corrected; license texts are shown in the app.
+
 ## [3.1.0] — Native Unified Home + Full PDF/Format Export & PrintManager
 
 ### Fixed

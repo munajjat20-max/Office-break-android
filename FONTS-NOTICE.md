@@ -1,58 +1,70 @@
 # Office Break — Bundled Fonts & License Notice (`FONTS-NOTICE.md`)
 
-Office Break v2.6.7 bundles **24 authentic open-source font files** in `fonts/`, indexed by `fonts/manifest.json` and shared across Doc Break, Eclipse Break, Slide Break, and the hub.
+Office Break bundles **55 open-source font files** (24 families) in `fonts/`, indexed by `fonts/manifest.json`.
 
-**Legal & Integrity Policy**
-- **No Microsoft or proprietary fonts** are included in this repository or APK.
-- **No internal font `name` tables are rewritten** to impersonate proprietary font families. Every file in `fonts/` retains its authentic upstream open-source family name.
-- All full license texts are bundled offline in `licenses/`.
+- No Microsoft or other proprietary fonts are included.
+- Font files keep their upstream family names.
+- Full license texts are in `licenses/`; copies are packaged in the app under About.
 
-## 1. Bundled Open-Source Font Families
+## 1. Bundled font families
 
-| Family | Files in `fonts/` | License | License File | Metric-Compatible With |
+| Family | Files in `fonts/` | License | License file | Metric-compatible with |
 | --- | --- | --- | --- | --- |
-| **Inter** | `Inter-Regular.otf`, `Inter-Bold.otf` | SIL Open Font License 1.1 (`OFL-1.1`) | `licenses/OFL-1.1.txt` | — (Primary UI font) |
-| **Carlito** | `Carlito-Regular.ttf`, `Carlito-Bold.ttf`, `Carlito-Italic.ttf` | SIL Open Font License 1.1 (`OFL-1.1`) | `licenses/OFL-1.1.txt` | Calibri |
-| **Caladea** | `Caladea-Regular.ttf`, `Caladea-Bold.ttf`, `Caladea-Italic.ttf` | Apache License 2.0 (`Apache-2.0`) | `licenses/Apache-2.0.txt` | Cambria |
-| **Liberation Sans** | `LiberationSans-Regular.ttf`, `LiberationSans-Bold.ttf` | SIL Open Font License 1.1 (`OFL-1.1`) | `licenses/OFL-1.1.txt` | Arial |
-| **Liberation Serif** | `LiberationSerif-Regular.ttf`, `LiberationSerif-Bold.ttf` | SIL Open Font License 1.1 (`OFL-1.1`) | `licenses/OFL-1.1.txt` | Times New Roman |
-| **Liberation Mono** | `LiberationMono-Regular.ttf` | SIL Open Font License 1.1 (`OFL-1.1`) | `licenses/OFL-1.1.txt` | Courier New |
-| **Roboto** | `Roboto-Regular.ttf`, `Roboto-Bold.ttf` | Apache License 2.0 (`Apache-2.0`) | `licenses/Apache-2.0.txt` | — (UI/body fallback) |
-| **P052** (URW Base 35) | `P052-Roman.otf`, `P052-Bold.otf` | AGPL-3.0-or-later WITH Font-exception-2.0 | `licenses/AGPL-3.0-Font-Exception.txt` | Palatino, Palatino Linotype |
-| **C059** (URW Base 35) | `C059-Roman.otf`, `C059-Bold.otf` | AGPL-3.0-or-later WITH Font-exception-2.0 | `licenses/AGPL-3.0-Font-Exception.txt` | Century Schoolbook |
-| **URW Bookman** (URW Base 35) | `URWBookman-Light.otf`, `URWBookman-Demi.otf` | AGPL-3.0-or-later WITH Font-exception-2.0 | `licenses/AGPL-3.0-Font-Exception.txt` | ITC Bookman |
-| **URW Gothic** (URW Base 35) | `URWGothic-Book.otf`, `URWGothic-Demi.otf` | AGPL-3.0-or-later WITH Font-exception-2.0 | `licenses/AGPL-3.0-Font-Exception.txt` | ITC Avant Garde Gothic |
-| **Z003** (URW Base 35) | `Z003-MediumItalic.otf` | AGPL-3.0-or-later WITH Font-exception-2.0 | `licenses/AGPL-3.0-Font-Exception.txt` | ITC Zapf Chancery |
+| **C059** | `C059-Roman.otf`, `C059-Bold.otf` | `AGPL-3.0-or-later WITH Font-exception-2.0` | `licenses/AGPL-3.0-Font-Exception.txt` | Century Schoolbook |
+| **Caladea** | `Caladea-Regular.ttf`, `Caladea-Bold.ttf`, `Caladea-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | Cambria |
+| **Carlito** | `Carlito-Regular.ttf`, `Carlito-Bold.ttf`, `Carlito-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | Calibri |
+| **Caveat** | `Caveat-Regular.ttf`, `Caveat-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Comic Neue** | `ComicNeue-Regular.ttf`, `ComicNeue-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **EB Garamond** | `EBGaramond-Regular.ttf`, `EBGaramond-Bold.ttf`, `EBGaramond-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Inter** | `Inter-Regular.otf`, `Inter-Bold.otf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Lato** | `Lato-Regular.ttf`, `Lato-Bold.ttf`, `Lato-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Liberation Mono** | `LiberationMono-Regular.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | Courier New |
+| **Liberation Sans** | `LiberationSans-Regular.ttf`, `LiberationSans-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | Arial |
+| **Liberation Serif** | `LiberationSerif-Regular.ttf`, `LiberationSerif-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | Times New Roman |
+| **Lora** | `Lora-Regular.ttf`, `Lora-Bold.ttf`, `Lora-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Merriweather** | `Merriweather-Regular.ttf`, `Merriweather-Bold.ttf`, `Merriweather-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Montserrat** | `Montserrat-Regular.ttf`, `Montserrat-Bold.ttf`, `Montserrat-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Noto Sans** | `NotoSans-Regular.ttf`, `NotoSans-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Nunito** | `Nunito-Regular.ttf`, `Nunito-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Open Sans** | `OpenSans-Regular.ttf`, `OpenSans-Bold.ttf`, `OpenSans-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Oswald** | `Oswald-Regular.ttf`, `Oswald-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **P052** | `P052-Roman.otf`, `P052-Bold.otf` | `AGPL-3.0-or-later WITH Font-exception-2.0` | `licenses/AGPL-3.0-Font-Exception.txt` | Palatino, Palatino Linotype |
+| **Playfair Display** | `PlayfairDisplay-Regular.ttf`, `PlayfairDisplay-Bold.ttf`, `PlayfairDisplay-Italic.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **Roboto** | `Roboto-Regular.ttf`, `Roboto-Bold.ttf` | `OFL-1.1` | `licenses/OFL-1.1.txt` | — |
+| **URW Bookman** | `URWBookman-Light.otf`, `URWBookman-Demi.otf` | `AGPL-3.0-or-later WITH Font-exception-2.0` | `licenses/AGPL-3.0-Font-Exception.txt` | ITC Bookman |
+| **URW Gothic** | `URWGothic-Book.otf`, `URWGothic-Demi.otf` | `AGPL-3.0-or-later WITH Font-exception-2.0` | `licenses/AGPL-3.0-Font-Exception.txt` | ITC Avant Garde Gothic |
+| **Z003** | `Z003-MediumItalic.otf` | `AGPL-3.0-or-later WITH Font-exception-2.0` | `licenses/AGPL-3.0-Font-Exception.txt` | ITC Zapf Chancery |
 
-## 2. Explicit Alias & Substitution Disclosure
+## 2. Substitutions
 
-When an imported document requests a proprietary font not present on the device, `fonts/manifest.json` declares an explicit alias mapping (never by renaming font binaries):
+When a document asks for a font that is not on the device, `fonts/manifest.json` records these mappings.
 
-### Metric-Compatible Substitutes (`approximate: false`)
+### Metric-compatible substitutes (`approximate: false`)
 - `Calibri` → **Carlito**
 - `Cambria` → **Caladea**
 - `Arial` → **Liberation Sans**
 - `Times New Roman` → **Liberation Serif**
 - `Courier New` → **Liberation Mono**
-- `Palatino` / `Palatino Linotype` → **P052**
+- `Palatino` → **P052**
+- `Palatino Linotype` → **P052**
 - `Century Schoolbook` → **C059**
 
-### Approximate Substitutes — NOT Metric-Compatible (`approximate: true`)
-The following mappings are visual/structural substitutes only; line breaks and pagination may differ slightly from Microsoft Office or macOS:
-- `Aptos` → **Carlito** *(No open-source metric-compatible Aptos replacement exists; Carlito is used as an approximate humanist sans substitute.)*
+### Approximate substitutes, not metric-compatible (`approximate: true`)
+Line breaks and pagination may differ from the original font.
+- `Aptos` → **Carlito**
 - `Segoe UI` → **Inter**
 - `Consolas` → **Liberation Mono**
 - `Georgia` → **Caladea**
 - `Garamond` → **P052**
-- `Verdana`, `Helvetica`, `Helvetica Neue` → **Liberation Sans**
+- `Verdana` → **Liberation Sans**
 - `Tahoma` → **Carlito**
 - `Trebuchet MS` → **Inter**
+- `Helvetica` → **Liberation Sans**
+- `Helvetica Neue` → **Liberation Sans**
 - `Bookman Old Style` → **URW Bookman**
 - `Century Gothic` → **URW Gothic**
+- `Comic Sans MS` → **Comic Neue**
 
-## 3. Automated Verification
+## 3. Automated check
 
-`scripts/check_fonts.py` verifies on every CI run that:
-1. Every font in `fonts/` is listed in `fonts/manifest.json` with a valid license file in `licenses/`.
-2. No font file's internal `name` table impersonates a proprietary Microsoft or commercial font name.
-3. Every bundled font's OpenType `cmap` table covers required ASCII and UI punctuation glyphs without tofu boxes.
+`python3 scripts/check_fonts.py` runs in CI. It checks that every font is listed with a non-empty license file, that family names match the manifest and do not use proprietary names, that required characters are present, and that the packaged license copies match the originals.
