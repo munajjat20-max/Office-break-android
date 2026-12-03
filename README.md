@@ -41,11 +41,6 @@ rustc --edition 2021 --test native/officebreak-rust/src/storage.rs -o /tmp/stora
 | Signed release APK | pushes and tags | needs the signing secret |
 | Publish GitHub Release | `v*` tags | attaches the verified APK |
 
-| Secret | Purpose |
-| --- | --- |
-| `OB_KEYSTORE_B64`, `OB_KEYSTORE_PASSWORD`, `OB_KEY_ALIAS`, `OB_KEY_PASSWORD` | Release signing. The certificate must match `signing/expected-cert-sha256.txt`. |
-| `OB_DEBUG_KEYSTORE_B64`, `OB_DEBUG_KEYSTORE_PASSWORD` | Optional. A private debug key (alias `androiddebugkey`) so each new debug APK installs over the last one. Without it, uninstall the previous debug app first. |
-
 ## Releasing
 1. Set `version` in `native/officebreak-rust/Cargo.toml` (it also sets the Android version).
 2. After a successful build, commit `Cargo.lock` from the `build-versions` artifact and record the engine commits in `native/engines.pin`.
