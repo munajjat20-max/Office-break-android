@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090d16" />
+  <meta
+    name="description"
+    content="Office Break — PC-Class Offline Office Suite for Android. 100% offline, zero INTERNET permission, powered by native Rust, egui, and wgpu."
+  />
+  <meta property="og:title" content="Office Break — PC-Class Offline Office Suite for Android" />
+  <meta
+    property="og:description"
+    content="Download the ARM64 Android APK for Office Break: Doc Break (WordCraft), Eclipse Break (GridCraft), and Slide Break (DeckCraft)."
+  />
+  <meta property="og:type" content="website" />
+  <title>Office Break — PC-Class Offline Office Suite for Android</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="glow glow-blue"></div>
+    <div class="glow glow-emerald"></div>
+    <div class="glow glow-amber"></div>
+  </div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="Office Break Home">
+        <img src="./assets/logo.svg" alt="" width="34" height="34" class="brand-logo" />
+        <span class="brand-text">
+          <span class="brand-name">Office Break</span>
+          <span class="brand-sub">Android ARM64</span>
+        </span>
+      </a>
+
+      <button
+        type="button"
+        class="nav-toggle"
+        id="navToggle"
+        aria-expanded="false"
+        aria-controls="primaryNav"
+        aria-label="Toggle navigation menu"
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="4" y1="7" x2="20" y2="7" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <line x1="4" y1="17" x2="20" y2="17" />
+        </svg>
+      </button>
+
+      <nav class="primary-nav" id="primaryNav" aria-label="Primary">
+        <a href="#suite">Suite</a>
+        <a href="#architecture">Tech Specs</a>
+        <a href="#releases">Releases</a>
+        <a href="#install">Install Guide</a>
+        <a
+          href="https://github.com/munajjat20-max/Office-break-android"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="nav-github"
+        >
+          GitHub
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero section">
+      <div class="container hero-layout">
+        <div class="hero-content">
+          <div class="status-row">
+            <span id="releaseStatusBadge" class="status-badge status-loading">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="releaseStatusText">Checking GitHub Releases…</span>
+            </span>
+            <span id="previewBadge" class="preview-pill" hidden>Preview Mode</span>
+          </div>
+
+          <h1 class="hero-title">
+            Office Break
+            <span class="hero-tagline">PC-Class Offline Office Suite for Android.</span>
+          </h1>
+
+          <p class="hero-description">
+            Edit rich documents, crunch native spreadsheets, and present slide decks at 60+ FPS with zero WebView overhead, zero telemetry, and zero network access.
+          </p>
+
+          <div class="cta-group">
+            <a
+              id="primaryDownloadBtn"
+              href="https://github.com/munajjat20-max/Office-break-android/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-primary"
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span class="btn-label-wrap">
+                <span id="primaryBtnLabel">Download APK</span>
+                <span id="primaryBtnMeta" class="btn-meta">Fetching latest release…</span>
+              </span>
+            </a>
+
+            <a
+              href="https://github.com/munajjat20-max/Office-break-android"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-secondary"
+            >
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
+                <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.78 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+              </svg>
+              <span>View Source on GitHub</span>
+            </a>
+          </div>
+
+          <div id="fallbackBanner" class="fallback-banner" hidden>
+            <div class="fallback-copy">
+              <strong id="fallbackTitle">Direct GitHub Distribution</strong>
+              <p id="fallbackDesc">
+                No formal release tag was returned by the GitHub API. Download builds directly from GitHub Releases or inspect CI artifacts on GitHub Actions.
+              </p>
+            </div>
+            <div class="fallback-links">
+              <a
+                id="fallbackReleasesLink"
+                href="https://github.com/munajjat20-max/Office-break-android/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="chip-link"
+              >
+                GitHub Releases &rarr;
+              </a>
+              <a
+                id="fallbackActionsLink"
+                href="https://github.com/munajjat20-max/Office-break-android/actions"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="chip-link"
+              >
+                GitHub Actions CI &rarr;
+              </a>
+            </div>
+          </div>
+
+          <ul class="trust-badges" aria-label="Security and architecture highlights">
+            <li class="trust-badge">
+              <span class="badge-icon" aria-hidden="true">&#10003;</span>
+              100% Offline
+            </li>
+            <li class="trust-badge">
+              <span class="badge-icon" aria-hidden="true">&#128274;</span>
+              No Internet Permission
+            </li>
+            <li class="trust-badge">
+              <span class="badge-icon" aria-hidden="true">&#9889;</span>
+              Native Rust + wgpu
+            </li>
+            <li class="trust-badge">
+              <span class="badge-icon" aria-hidden="true">&#9881;</span>
+              ARM64
+            </li>
+          </ul>
+        </div>
+
+        <!-- Live Release Telemetry Card -->
+        <aside class="hero-card glass-card" aria-label="Latest release summary">
+          <div class="hero-card-header">
+            <span class="eyebrow">Latest Android Build</span>
+            <button type="button" id="refreshReleaseBtn" class="icon-btn" title="Refresh from GitHub Releases API" aria-label="Refresh release data">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div class="release-stat-grid">
+            <div class="stat-box">
+              <span class="stat-label">Version Tag</span>
+              <strong class="stat-value" id="statVersion">—</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">APK Size</span>
+              <strong class="stat-value" id="statSize">—</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Published</span>
+              <strong class="stat-value" id="statDate">—</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Downloads</span>
+              <strong class="stat-value" id="statDownloads">—</strong>
+            </div>
+          </div>
+
+          <div class="asset-file-row">
+            <span class="asset-label">Package:</span>
+            <code id="statAssetName" class="asset-name">Waiting for GitHub API…</code>
+          </div>
+
+          <div class="mini-suite-pills" aria-hidden="true">
+            <span class="mini-pill pill-doc">Doc Break</span>
+            <span class="mini-pill pill-sheet">Eclipse Break</span>
+            <span class="mini-pill pill-slide">Slide Break</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 3-in-1 Suite Showcase -->
+    <section id="suite" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">3-in-1 Native Productivity</span>
+          <h2>Three Focused Modules. One Binary.</h2>
+          <p>
+            Built from the ground up in Rust so documents, spreadsheets, and presentations share one ultra-fast GPU-accelerated core.
+          </p>
+        </div>
+
+        <div class="suite-grid">
+          <article class="glass-card suite-card accent-doc">
+            <div class="suite-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="8" y1="13" x2="16" y2="13" />
+                <line x1="8" y1="17" x2="13" y2="17" />
+              </svg>
+            </div>
+            <div class="suite-badge">WordCraft</div>
+            <h3>Doc Break</h3>
+            <p>
+              Rich document editing and formatting with desktop-grade layout capabilities, crisp typography, and offline pagination.
+            </p>
+            <ul class="suite-bullets">
+              <li>Desktop-style layout &amp; styling controls</li>
+              <li>55 bundled offline open-source fonts</li>
+              <li>Responsive touch &amp; hardware keyboard input</li>
+            </ul>
+          </article>
+
+          <article class="glass-card suite-card accent-sheet">
+            <div class="suite-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="3" y1="9" x2="21" y2="9" />
+                <line x1="3" y1="15" x2="21" y2="15" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+                <line x1="15" y1="3" x2="15" y2="21" />
+              </svg>
+            </div>
+            <div class="suite-badge">GridCraft</div>
+            <h3>Eclipse Break</h3>
+            <p>
+              Fast, responsive spreadsheets and data crunching powered by native Rust — instant scrolling and recalculation without JS stalls.
+            </p>
+            <ul class="suite-bullets">
+              <li>Zero-garbage-collection formula engine</li>
+              <li>Smooth panning across dense workbooks</li>
+              <li>Local-first storage with auto-backup</li>
+            </ul>
+          </article>
+
+          <article class="glass-card suite-card accent-slide">
+            <div class="suite-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="14" rx="2" />
+                <path d="M8 21h8" />
+                <path d="M12 18v3" />
+                <polygon points="10 8 15 11 10 14 10 8" fill="currentColor" stroke="none" />
+              </svg>
+            </div>
+            <div class="suite-badge">DeckCraft</div>
+            <h3>Slide Break</h3>
+            <p>
+              Smooth presentation creation and viewing without WebView lag, rendered directly onto Android surfaces via GPU shaders.
+            </p>
+            <ul class="suite-bullets">
+              <li>Hardware-accelerated slide transitions</li>
+              <li>Crisp vector shapes &amp; typography</li>
+              <li>Reliable offline deck playback anywhere</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Technical Highlights Grid -->
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">Architecture &amp; Privacy</span>
+          <h2>Engineered Like Desktop Software</h2>
+          <p>
+            No Electron, no hidden Chromium wrapper, and no cloud lock-in — just pure native code running locally on your device.
+          </p>
+        </div>
+
+        <div class="tech-grid">
+          <article class="glass-card tech-card">
+            <div class="tech-tag">GPU Engine</div>
+            <h3>Native <code>egui</code> + <code>wgpu</code> Pipeline</h3>
+            <p>
+              Powered by <code>libofficebreak_native.so</code> with zero WebView overhead for deterministic frame times and low battery draw.
+            </p>
+          </article>
+
+          <article class="glass-card tech-card">
+            <div class="tech-tag">Zero Telemetry</div>
+            <h3>No <code>INTERNET</code> Permission</h3>
+            <p>
+              Complete privacy verified in <code>AndroidManifest.xml</code>: the app literally cannot open a socket or phone home.
+            </p>
+          </article>
+
+          <article class="glass-card tech-card">
+            <div class="tech-tag">Typography</div>
+            <h3>55 Bundled Open-Source Fonts</h3>
+            <p>
+              Every typeface ships inside the APK so documents render faithfully on flights, in field sites, or completely air-gapped.
+            </p>
+          </article>
+
+          <article class="glass-card tech-card">
+            <div class="tech-tag">Storage Safety</div>
+            <h3>Android File Picker + Auto-Backup</h3>
+            <p>
+              Integrates cleanly with the native Android system file picker and supports optional automatic backup folder copies on save.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Releases & Changelog Section -->
+    <section id="releases" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">GitHub Releases Integration</span>
+          <h2>Release Notes &amp; Changelog</h2>
+          <p>
+            Fetched live from GitHub Releases and cached in <code>sessionStorage</code> for 10 minutes to respect API rate limits.
+          </p>
+        </div>
+
+        <div class="releases-stack">
+          <!-- Latest Release Notes Card -->
+          <article class="glass-card release-notes-card" aria-live="polite">
+            <div class="release-card-head">
+              <div>
+                <div class="release-title-row">
+                  <h3 id="latestReleaseTitle">Latest Release</h3>
+                  <span id="latestReleaseTag" class="version-pill">Loading…</span>
+                </div>
+                <p id="latestReleaseSubtitle" class="release-subtitle">
+                  Querying GitHub API for munajjat20-max/Office-break-android…
+                </p>
+              </div>
+              <a
+                id="latestReleaseLink"
+                href="https://github.com/munajjat20-max/Office-break-android/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="chip-link"
+              >
+                Open on GitHub &rarr;
+              </a>
+            </div>
+
+            <div id="latestReleaseNotes" class="markdown-body">
+              <div class="skeleton-line"></div>
+              <div class="skeleton-line short"></div>
+              <div class="skeleton-line"></div>
+            </div>
+          </article>
+
+          <!-- Previous Versions / Changelog Accordion -->
+          <div class="glass-card changelog-card">
+            <div class="changelog-header">
+              <h3>Previous Versions / Changelog</h3>
+              <span id="changelogCount" class="count-pill">0 releases</span>
+            </div>
+            <div id="changelogAccordion" class="accordion-list" aria-live="polite">
+              <p class="muted-note">Loading release history…</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- How to Install (Android Sideload Guide) -->
+    <section id="install" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">Android Sideload Guide</span>
+          <h2>Install in Three Quick Steps</h2>
+          <p>
+            Office Break distributes directly as a signed ARM64 APK outside app store walled gardens.
+          </p>
+        </div>
+
+        <ol class="steps-grid">
+          <li class="glass-card step-card">
+            <span class="step-num" aria-hidden="true">01</span>
+            <h3>Download the ARM64 APK</h3>
+            <p>
+              Tap <strong>Download APK</strong> at the top of this page to pull the latest <code>arm64-v8a</code> package directly from GitHub Releases.
+            </p>
+          </li>
+
+          <li class="glass-card step-card">
+            <span class="step-num" aria-hidden="true">02</span>
+            <h3>Allow "Install unknown apps"</h3>
+            <p>
+              Open the downloaded <code>.apk</code> from your browser or Android file manager and allow installing unknown apps for that app in Settings.
+            </p>
+          </li>
+
+          <li class="glass-card step-card">
+            <span class="step-num" aria-hidden="true">03</span>
+            <h3>Tap Install and open offline</h3>
+            <p>
+              Confirm installation, launch <strong>Office Break</strong>, and start editing documents, sheets, and slides completely offline.
+            </p>
+          </li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/logo.svg" alt="" width="28" height="28" />
+        <div>
+          <strong>Office Break</strong>
+          <p>PC-Class Offline Office Suite for Android &middot; <code>munajjat20-max/Office-break-android</code></p>
+        </div>
+      </div>
+
+      <div class="footer-links">
+        <a href="https://github.com/munajjat20-max/Office-break-android" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/munajjat20-max/Office-break-android/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/munajjat20-max/Office-break-android/actions" target="_blank" rel="noopener noreferrer">Actions CI</a>
+        <a href="https://github.com/munajjat20-max/Office-break-android/issues" target="_blank" rel="noopener noreferrer">Issues / Bug Reports</a>
+      </div>
+
+      <div class="footer-legal">
+        <span>Licenses: Apache-2.0 / MIT / AGPL-3.0 (see repository LICENSE notices)</span>
+        <span>&copy; 2026 Office Break Contributors. Static site powered by GitHub Pages &amp; Releases API.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
