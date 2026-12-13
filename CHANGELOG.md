@@ -1,3 +1,9 @@
+## [3.7.0] — Engine update (compile and device testing pending)
+
+### Changed
+- Doc Break: WordCraft 0.18.1 → 0.19.1. Eclipse Break: GridCraft 0.19.1 → 0.20.0. Slide Break: DeckCraft 0.18.1 → 0.20.0.
+- WordCraft 0.20 and later need the Android file, clipboard and print layer rewritten, so they are not included yet.
+
 ## [3.6.8] — Audit fixes (compile and device testing pending)
 
 ### Fixed

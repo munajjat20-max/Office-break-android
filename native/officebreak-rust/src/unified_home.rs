@@ -1875,9 +1875,9 @@ impl UnifiedHomeState {
                         s.separator();
                         s.add_space(10.0);
                         s.label(RichText::new(format!("Active Office Suite Modules — Office Break v{APP_VERSION} Native")).strong().color(text_main));
-                        s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.18.1)").size(12.0).color(text_dim));
-                        s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.19.1)").size(12.0).color(text_dim));
-                        s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.18.1)").size(12.0).color(text_dim));
+                        s.label(RichText::new("• Doc Break: Word Document Processor (WordCraft 0.19.1)").size(12.0).color(text_dim));
+                        s.label(RichText::new("• Eclipse Break: Excel Spreadsheet Processor (GridCraft 0.20.0)").size(12.0).color(text_dim));
+                        s.label(RichText::new("• Slide Break: PowerPoint Presentation Studio (DeckCraft 0.20.0)").size(12.0).color(text_dim));
 
                         s.add_space(12.0);
                         if is_narrow {
@@ -2795,7 +2795,7 @@ impl UnifiedHomeState {
             .inner_margin(Margin::same(16))
             .show(ui, |f| {
                 f.label(RichText::new(format!("Office Break v{APP_VERSION} — 100% Native Rust 3-in-1 Office Suite")).strong().color(text_main));
-                f.label(RichText::new("Powered by WordCraft (v0.18.1), GridCraft (v0.19.1), and DeckCraft (v0.18.1) rendered natively via wgpu + egui 0.37.").color(text_dim));
+                f.label(RichText::new("Powered by WordCraft (v0.19.1), GridCraft (v0.20.0), and DeckCraft (v0.20.0) rendered natively via wgpu + egui 0.37.").color(text_dim));
                 f.add_space(10.0);
                 f.label(RichText::new("Bundled fonts are under the SIL Open Font License 1.1, except the URW Base 35 families (AGPL-3.0 with font exception). The full list and licence texts are below.").color(text_dim));
                 f.add_space(12.0);

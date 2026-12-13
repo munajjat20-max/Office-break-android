@@ -1,6 +1,6 @@
 # Office Break (native Rust Android suite)
 
-Office Break is an offline Android 3-in-1 office suite. **Doc Break** (WordCraft v0.18.1), **Eclipse Break** (GridCraft v0.19.1) and **Slide Break** (DeckCraft v0.18.1) are built into one native `wgpu` library, `libofficebreak_native.so`, with no WebView.
+Office Break is an offline Android 3-in-1 office suite. **Doc Break** (WordCraft v0.19.1), **Eclipse Break** (GridCraft v0.20.0) and **Slide Break** (DeckCraft v0.20.0) are built into one native `wgpu` library, `libofficebreak_native.so`, with no WebView.
 
 ## Highlights
 - Native `egui` interface hosted by `OfficeBreakActivity` (`android.app.NativeActivity`).
