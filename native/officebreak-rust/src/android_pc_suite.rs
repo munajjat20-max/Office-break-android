@@ -738,6 +738,10 @@ struct TouchGestureState {
     two_finger_mid: Option<Pos2>,
     two_finger_zoomed: bool,
     scrolling: bool,
+    /// Press held back until the finger proves to be a tap or long-press, not a swipe.
+    pending_tap: Option<Pos2>,
+    /// A long-press sent the press; dragging now selects instead of scrolling.
+    pressed: bool,
     pinch_prev_dist: Option<f32>,
     context_menu_trigger: Option<Pos2>,
 }
@@ -746,6 +750,9 @@ impl TouchGestureState {
     fn process_raw_input(&mut self, raw: &mut egui::RawInput, draw_mode: bool) {
         let mut add_scroll: Option<(f32, f32)> = None;
         let mut add_zoom: Option<f32> = None;
+        let mut hold = self.pending_tap.is_some() || self.scrolling || self.touches.len() > 1;
+        let mut press: Option<Pos2> = None;
+        let mut release = false;
 
         for ev in &raw.events {
             if let Event::Touch { id, phase, pos, .. } = ev {
@@ -758,7 +765,12 @@ impl TouchGestureState {
                             self.single_start_time = Some(Instant::now());
                             self.scrolling = false;
                             self.pinch_prev_dist = None;
+                            self.pressed = false;
+                            self.pending_tap = (!draw_mode && pos.y > RIBBON_SAFE_Y).then_some(*pos);
+                            hold |= self.pending_tap.is_some();
                         } else if self.touches.len() == 2 {
+                            hold = true;
+                            self.pending_tap = None;
                             self.scrolling = false;
                             self.single_start_time = None;
                             let pts: Vec<Pos2> = self.touches.values().copied().collect();
@@ -785,12 +797,13 @@ impl TouchGestureState {
                             self.pinch_prev_dist = Some(dist);
                         } else if self.touches.len() == 1 && !draw_mode {
                             if let (Some(start), Some(last)) = (self.single_start, self.single_last) {
-                                if start.y > RIBBON_SAFE_Y {
+                                if start.y > RIBBON_SAFE_Y && !self.pressed {
                                     if start.distance(*pos) > 8.0 {
                                         self.single_start_time = None;
                                     }
                                     if !self.scrolling && start.distance(*pos) > 10.0 {
                                         self.scrolling = true;
+                                        self.pending_tap = None;
                                     }
                                     if self.scrolling {
                                         let dx = pos.x - last.x;
@@ -814,6 +827,12 @@ impl TouchGestureState {
                                     self.context_menu_trigger = Some(mid);
                                 }
                             }
+                            if let Some(p) = self.pending_tap.take() {
+                                if phase == &TouchPhase::End {
+                                    press = Some(p);
+                                    release = true;
+                                }
+                            }
                             self.single_start = None;
                             self.single_last = None;
                             self.single_start_time = None;
@@ -833,15 +852,33 @@ impl TouchGestureState {
                 if start.y > RIBBON_SAFE_Y && t0.elapsed().as_millis() >= 500 {
                     self.context_menu_trigger = Some(start);
                     self.single_start_time = None;
+                    press = self.pending_tap.take();
+                    self.pressed = press.is_some();
                 }
             }
         }
 
-        if let Some(factor) = add_zoom {
+        if hold {
             raw.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
+        }
+        if let Some(pos) = press {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let mut click = vec![Event::PointerMoved(pos), button(true)];
+            if release {
+                click.push(button(false));
+            }
+            let at = raw.events.iter().position(|e| matches!(e, Event::PointerGone)).unwrap_or(raw.events.len());
+            raw.events.splice(at..at, click);
+        }
+
+        if let Some(factor) = add_zoom {
             raw.events.push(Event::Zoom(factor));
         } else if let Some((dx, dy)) = add_scroll {
-            raw.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
             raw.events.push(Event::MouseWheel {
                 unit: MouseWheelUnit::Point,
                 delta: vec2(dx, dy),
