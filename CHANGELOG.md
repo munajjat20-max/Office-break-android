@@ -1,3 +1,20 @@
+## [3.7.1] — Touch scrolling fix
+
+### Fixed
+- Swiping to scroll a document no longer selects text, and the selection no longer stays stuck.
+
+### Changed
+- A tap now places the cursor when you lift your finger.
+- To select by dragging, long-press first, then drag.
+
+### Also new since 3.6.8
+- Doc Break: WordCraft 0.18.1 → 0.19.1.
+- Eclipse Break: GridCraft 0.19.1 → 0.20.0.
+- Slide Break: DeckCraft 0.18.1 → 0.20.0.
+
+### Installing
+- Installs over an earlier release; your documents are kept.
+
 ## [3.7.0] — Engine update (compile and device testing pending)
 
 ### Changed

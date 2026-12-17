@@ -254,6 +254,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download the verified APK
         uses: actions/download-artifact@v4
         with:
@@ -265,8 +268,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          # The release description is this version's CHANGELOG section.
+          awk -v h="## [${TAG#v}]" 'index($0,h)==1{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          test -s notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" OfficeBreak-*-Release.apk --clobber
           else
-            gh release create "$TAG" OfficeBreak-*-Release.apk --title "Office Break ${TAG}" --generate-notes
+            gh release create "$TAG" OfficeBreak-*-Release.apk --title "Office Break ${TAG}" --notes-file notes.md
           fi
