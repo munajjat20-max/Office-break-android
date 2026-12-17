@@ -859,7 +859,8 @@ impl TouchGestureState {
         }
 
         if hold {
-            raw.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
+            // PointerMoved stays: egui only scrolls the area under the pointer.
+            raw.events.retain(|e| !matches!(e, Event::PointerButton { .. }));
         }
         if let Some(pos) = press {
             let button = |pressed| Event::PointerButton {
