@@ -1,9 +1,10 @@
 import {
   GITHUB_ACTIONS_URL,
   GITHUB_RELEASES_URL,
+  PRIOR_DOWNLOADS,
   REPO_SLUG,
 } from './config.js';
-import { fetchReleaseData } from './githubApi.js';
+import { fetchReleaseData, formatDownloadCount } from './githubApi.js';
 import { renderMarkdown } from './markdown.js';
 
 function getElements(doc = document) {
@@ -205,7 +206,9 @@ export function renderReleaseState(state, doc = document) {
     els.statVersion.textContent = latest.tagName;
     els.statSize.textContent = apk.sizeFormatted ?? '—';
     els.statDate.textContent = latest.publishedDateFormatted;
-    els.statDownloads.textContent = apk.downloadCountFormatted;
+    // All versions add up, so a new release never resets the count.
+    const total = PRIOR_DOWNLOADS + (state.releases || []).reduce((n, r) => n + (r.totalApkDownloads || 0), 0);
+    els.statDownloads.textContent = formatDownloadCount(total);
     els.statAssetName.textContent = apk.name;
 
     els.latestReleaseTitle.textContent = latest.title;
@@ -235,7 +238,7 @@ export function renderReleaseState(state, doc = document) {
     els.statVersion.textContent = latest.tagName;
     els.statSize.textContent = 'Pending';
     els.statDate.textContent = latest.publishedDateFormatted;
-    els.statDownloads.textContent = '0';
+    els.statDownloads.textContent = formatDownloadCount(PRIOR_DOWNLOADS);
     els.statAssetName.textContent = 'Check GitHub Releases / Actions';
 
     els.latestReleaseTitle.textContent = latest.title;
