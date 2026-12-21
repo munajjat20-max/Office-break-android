@@ -184,7 +184,7 @@ export function renderReleaseState(state, doc = document) {
   const els = getElements(doc);
   els.previewBadge.hidden = !state.isPreview;
 
-  const cacheLabel = state.fromCache ? ' · Cached (10m)' : '';
+  const cacheLabel = state.fromCache ? ' · Cached (1m)' : '';
 
   if (state.status === 'ok' && state.latest?.apk) {
     const { latest } = state;

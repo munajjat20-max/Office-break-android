@@ -15,4 +15,4 @@ export const API_RELEASES_URL = `https://api.github.com/repos/${REPO_SLUG}/relea
 export const PRIOR_DOWNLOADS = 27;
 
 export const CACHE_STORAGE_KEY = `office_break_release_cache_v1_${REPO_SLUG}`;
-export const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const CACHE_TTL_MS = 60 * 1000; // 1 minute, so new downloads show soon

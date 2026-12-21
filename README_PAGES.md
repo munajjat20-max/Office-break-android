@@ -52,7 +52,7 @@ On page load, `docs/js/githubApi.js` queries GitHub's public unauthenticated RES
 - **Previous Versions / Changelog** accordion populated from `/releases`.
 
 ### Caching & Rate-Limit Protection
-- Successful responses and rate-limit/empty states are cached in `sessionStorage` for **10 minutes** (`600000 ms`) under a repository-scoped key.
+- Successful responses and rate-limit/empty states are cached in `sessionStorage` for **1 minute** (`60000 ms`) under a repository-scoped key.
 - Users can click the **Refresh** button on the Latest Android Build card to bypass the cache and re-query GitHub on demand.
 
 ### Graceful Fallback States
