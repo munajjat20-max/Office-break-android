@@ -11,7 +11,7 @@ use egui::{
 use serde::{Deserialize, Serialize};
 
 use crate::android_saf_bridge;
-use crate::molten_silica::{self, GlassMotion, SilicaPalette, SilicaTier};
+use crate::molten_silica::{self, Glass, GlassMotion, SilicaPalette, SilicaTier};
 use crate::storage;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -741,6 +741,10 @@ impl UnifiedHomeState {
         }
     }
 
+    fn glass(&self) -> Glass {
+        Glass { tier: self.effective_silica_tier(), reduce_motion: self.options.reduce_motion }
+    }
+
     fn dark_modal_frame_animated(&self, ctx: &egui::Context, id_salt: &str, open: bool) -> egui::Frame {
         let tier = self.effective_silica_tier();
         let motion = molten_silica::modal_motion(ctx, id_salt, open, self.options.reduce_motion);
@@ -851,17 +855,19 @@ impl UnifiedHomeState {
 
     fn sidebar_row(
         ui: &mut Ui,
+        glass: Glass,
         label: &str,
         badge_opt: Option<(&str, Color32)>,
         count_opt: Option<usize>,
         active: bool,
     ) -> bool {
-        let fill = if active {
+        let on_glass = active && glass.tier.is_gpu();
+        let fill = if active && !on_glass {
             Color32::from_rgb(23, 37, 84)
         } else {
             Color32::TRANSPARENT
         };
-        let stroke = if active {
+        let stroke = if active && !on_glass {
             Stroke::new(1.0, Color32::from_rgb(59, 130, 246))
         } else {
             Stroke::NONE
@@ -871,7 +877,7 @@ impl UnifiedHomeState {
         } else {
             Color32::from_rgb(203, 213, 225)
         };
-        let resp = egui::Frame::new()
+        let row = |ui: &mut Ui| egui::Frame::new()
             .fill(fill)
             .stroke(stroke)
             .corner_radius(CornerRadius::same(8))
@@ -895,9 +901,13 @@ impl UnifiedHomeState {
                     }
                 });
             })
-            .response
-            .interact(egui::Sense::click());
-        resp.clicked()
+            .response;
+        let resp = if on_glass {
+            glass.behind(ui, 8, Some(Color32::from_rgb(62, 82, 122)), row)
+        } else {
+            row(ui)
+        };
+        resp.interact(egui::Sense::click()).clicked()
     }
 
     fn theme_selector(ui: &mut Ui, value: &mut AppThemeChoice) -> bool {
@@ -932,6 +942,7 @@ impl UnifiedHomeState {
         accent_blue: Color32,
         tier: SilicaTier,
     ) {
+        let glass = self.glass();
         side.horizontal(|hdr| {
             if hdr
                 .add(
@@ -949,7 +960,7 @@ impl UnifiedHomeState {
             }
             hdr.label(RichText::new("Office Break").size(17.0).strong().color(text_main));
             egui::Frame::new()
-                .fill(Color32::from_rgb(30, 41, 59))
+                .fill(glass.chip_fill())
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(7, 2))
                 .show(hdr, |pill| {
@@ -979,12 +990,12 @@ impl UnifiedHomeState {
                 let create_btn = egui::Button::new(
                     RichText::new("+  Create").size(14.0).strong().color(Color32::WHITE),
                 )
-                .fill(accent_blue)
-                .min_size(vec2(s.available_width(), 38.0))
-                .corner_radius(CornerRadius::same(10));
-                let create_resp = s.add(create_btn);
-                molten_silica::paint_specular_top_rim(s, create_resp.rect, 10.0, tier.is_solid(), self.options.reduce_motion);
-                molten_silica::paint_button_press_feedback(s, &create_resp, 10, tier, self.options.reduce_motion);
+                .min_size(vec2(s.available_width(), 38.0));
+                let create_resp = glass.button(s, create_btn, 10, Some(accent_blue));
+                if !tier.is_gpu() {
+                    molten_silica::paint_specular_top_rim(s, create_resp.rect, 10.0, tier.is_solid(), self.options.reduce_motion);
+                    molten_silica::paint_button_press_feedback(s, &create_resp, 10, tier, self.options.reduce_motion);
+                }
                 if create_resp.clicked() {
                     self.show_create_modal = true;
                     if is_phone {
@@ -995,6 +1006,7 @@ impl UnifiedHomeState {
 
                 if Self::sidebar_row(
                     s,
+                    glass,
                     "My documents",
                     None,
                     Some(self.docs.len()),
@@ -1007,7 +1019,7 @@ impl UnifiedHomeState {
                         self.sidebar_open_compact = false;
                     }
                 }
-                if Self::sidebar_row(s, "Recent documents", None, None, self.section == HomeSection::Recent) {
+                if Self::sidebar_row(s, glass, "Recent documents", None, None, self.section == HomeSection::Recent) {
                     self.section = HomeSection::Recent;
                     self.module_filter = None;
                     self.tag_filter = None;
@@ -1016,7 +1028,7 @@ impl UnifiedHomeState {
                     }
                 }
                 let fav_count = self.docs.iter().filter(|d| d.pinned).count();
-                if Self::sidebar_row(s, "Favorites (Pinned)", None, Some(fav_count), self.section == HomeSection::Favorites) {
+                if Self::sidebar_row(s, glass, "Favorites (Pinned)", None, Some(fav_count), self.section == HomeSection::Favorites) {
                     self.section = HomeSection::Favorites;
                     self.module_filter = None;
                     self.tag_filter = None;
@@ -1024,7 +1036,7 @@ impl UnifiedHomeState {
                         self.sidebar_open_compact = false;
                     }
                 }
-                if Self::sidebar_row(s, "Recover unsaved", None, None, self.section == HomeSection::Recover) {
+                if Self::sidebar_row(s, glass, "Recover unsaved", None, None, self.section == HomeSection::Recover) {
                     self.section = HomeSection::Recover;
                     if is_phone {
                         self.sidebar_open_compact = false;
@@ -1041,7 +1053,7 @@ impl UnifiedHomeState {
                 ] {
                     let cnt = self.docs.iter().filter(|d| d.kind == kind).count();
                     let active = self.section == HomeSection::MyDocuments && self.module_filter == Some(kind);
-                    if Self::sidebar_row(s, sub_label, Some(kind.badge()), Some(cnt), active) {
+                    if Self::sidebar_row(s, glass, sub_label, Some(kind.badge()), Some(cnt), active) {
                         self.section = HomeSection::MyDocuments;
                         self.module_filter = Some(kind);
                         self.tag_filter = None;
@@ -1057,7 +1069,7 @@ impl UnifiedHomeState {
                 for (tag, dot_col) in ALL_TAGS {
                     let cnt = self.docs.iter().filter(|d| d.tag == *tag).count();
                     let active = self.section == HomeSection::MyDocuments && self.tag_filter.as_deref() == Some(*tag);
-                    if Self::sidebar_row(s, tag, Some(("•", *dot_col)), Some(cnt), active) {
+                    if Self::sidebar_row(s, glass, tag, Some(("•", *dot_col)), Some(cnt), active) {
                         self.section = HomeSection::MyDocuments;
                         self.tag_filter = Some((*tag).to_string());
                         self.module_filter = None;
@@ -1070,25 +1082,25 @@ impl UnifiedHomeState {
                 s.add_space(16.0);
                 s.separator();
                 s.add_space(8.0);
-                if Self::sidebar_row(s, "Export & Print (PDF...)", None, None, self.section == HomeSection::ExportPrint) {
+                if Self::sidebar_row(s, glass, "Export & Print (PDF...)", None, None, self.section == HomeSection::ExportPrint) {
                     self.section = HomeSection::ExportPrint;
                     if is_phone {
                         self.sidebar_open_compact = false;
                     }
                 }
-                if Self::sidebar_row(s, "Info & Protect", None, None, self.section == HomeSection::Info) {
+                if Self::sidebar_row(s, glass, "Info & Protect", None, None, self.section == HomeSection::Info) {
                     self.section = HomeSection::Info;
                     if is_phone {
                         self.sidebar_open_compact = false;
                     }
                 }
-                if Self::sidebar_row(s, "Settings", None, None, self.show_settings_modal) {
+                if Self::sidebar_row(s, glass, "Settings", None, None, self.show_settings_modal) {
                     self.show_settings_modal = true;
                     if is_phone {
                         self.sidebar_open_compact = false;
                     }
                 }
-                if Self::sidebar_row(s, "Licenses & Notice", None, None, self.section == HomeSection::About) {
+                if Self::sidebar_row(s, glass, "Licenses & Notice", None, None, self.section == HomeSection::About) {
                     self.section = HomeSection::About;
                     if is_phone {
                         self.sidebar_open_compact = false;
@@ -1121,19 +1133,36 @@ impl UnifiedHomeState {
         let text_main = pal.text_main;
         let text_dim = pal.text_dim;
         let accent_blue = pal.accent_blue;
+        // Page cards sit on glass, so they bring no fill or border of their own.
+        let (page_card, page_border) = if tier.is_gpu() {
+            (Color32::TRANSPARENT, Color32::TRANSPARENT)
+        } else {
+            (bg_card, border_col)
+        };
 
         // Docked Left Sidebar on Tablet ONLY (!is_phone)
         if !is_phone {
+            // On the shader tiers the sidebar floats as a glass slab with a gap around it.
+            let floating = tier.is_gpu();
+            let frame = if floating {
+                egui::Frame::NONE
+                    .inner_margin(Margin::same(14))
+                    .outer_margin(Margin { left: 6, right: 0, top: 6, bottom: 6 })
+            } else {
+                egui::Frame::NONE
+                    .fill(bg_sidebar)
+                    .stroke(Stroke::new(1.0, border_col))
+                    .inner_margin(Margin::same(14))
+            };
             egui::Panel::left("ob_home_sidebar")
                 .exact_size(236.0)
                 .resizable(false)
-                .frame(
-                    egui::Frame::NONE
-                        .fill(bg_sidebar)
-                        .stroke(Stroke::new(1.0, border_col))
-                        .inner_margin(Margin::same(14)),
-                )
+                .show_separator_line(!floating)
+                .frame(frame)
                 .show(ui, |side| {
+                    if floating {
+                        self.glass().slab(side, side.max_rect().expand(14.0), 16, None);
+                    }
                     self.render_sidebar_contents(side, false, text_main, text_dim, accent_blue, tier);
                 });
         }
@@ -1142,6 +1171,9 @@ impl UnifiedHomeState {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(bg_main).inner_margin(Margin::same(if is_phone { 12 } else { 20 })))
             .show(ui, |main| {
+                if tier.is_gpu() {
+                    main.visuals_mut().widgets.inactive.weak_bg_fill = Color32::from_rgba_unmultiplied(148, 184, 255, 26);
+                }
                 ScrollArea::vertical().id_salt("home_main_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(main, |ui| {
                     self.tick_banner(ui.ctx());
                     if let Some(msg) = self.status_banner.clone() {
@@ -1165,19 +1197,19 @@ impl UnifiedHomeState {
 
                     match self.section {
                         HomeSection::MyDocuments | HomeSection::Recent | HomeSection::Favorites => {
-                            action = self.render_documents_and_templates(ui, is_phone, is_narrow, bg_card, border_col, text_main, text_dim, accent_blue);
+                            action = self.render_documents_and_templates(ui, is_phone, is_narrow, page_card, page_border, text_main, text_dim, accent_blue);
                         }
                         HomeSection::ExportPrint => {
-                            action = self.render_export_print(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                            action = self.render_export_print(ui, page_card, page_border, text_main, text_dim, accent_blue);
                         }
                         HomeSection::Info => {
-                            action = self.render_info_protect(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                            action = self.render_info_protect(ui, page_card, page_border, text_main, text_dim, accent_blue);
                         }
                         HomeSection::Recover => {
-                            action = self.render_recover(ui, bg_card, border_col, text_main, text_dim);
+                            action = self.render_recover(ui, page_card, page_border, text_main, text_dim);
                         }
                         HomeSection::About => {
-                            self.render_about(ui, bg_card, border_col, text_main, text_dim, accent_blue);
+                            self.render_about(ui, page_card, page_border, text_main, text_dim, accent_blue);
                         }
                     }
                 });
@@ -2149,6 +2181,15 @@ impl UnifiedHomeState {
         action
     }
 
+    fn search_box(ui: &mut Ui, glass: Glass, query: &mut String, hint: &str, width: f32) {
+        let edit = egui::TextEdit::singleline(query).hint_text(hint).desired_width(width);
+        if glass.tier.is_gpu() {
+            glass.behind(ui, 10, None, |ui| ui.add(edit.background_color(Color32::TRANSPARENT)));
+        } else {
+            ui.add(edit);
+        }
+    }
+
     fn render_documents_and_templates(
         &mut self,
         ui: &mut Ui,
@@ -2160,6 +2201,7 @@ impl UnifiedHomeState {
         text_dim: Color32,
         accent_blue: Color32,
     ) -> HomeAction {
+        let glass = self.glass();
         let mut action = HomeAction::None;
 
         let title = match self.section {
@@ -2177,37 +2219,29 @@ impl UnifiedHomeState {
             ui.horizontal(|h| {
                 h.label(RichText::new(title).size(20.0).strong().color(text_main));
                 h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                    if rt
-                        .add(
-                            egui::Button::new(RichText::new("+ Create").size(12.5).strong().color(Color32::WHITE))
-                                .fill(accent_blue)
-                                .corner_radius(CornerRadius::same(10)),
-                        )
-                        .clicked()
+                    let create = egui::Button::new(RichText::new("+ Create").size(12.5).strong().color(Color32::WHITE));
+                    if glass.button(rt, create, 10, Some(accent_blue)).clicked()
                     {
                         self.show_create_modal = true;
                     }
                 });
             });
             ui.add_space(8.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search_query)
-                    .hint_text("Search documents & templates...")
-                    .desired_width(ui.available_width()),
-            );
+            let search_w = ui.available_width();
+            Self::search_box(ui, glass, &mut self.search_query, "Search documents & templates...", search_w);
             ui.add_space(8.0);
             ui.horizontal_wrapped(|h| {
                 h.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                if h.add(egui::Button::new(RichText::new("Save Active").size(12.0).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                if glass.button(h, egui::Button::new(RichText::new("Save Active").size(12.0).color(text_main)), 8, None).clicked() {
                     action = HomeAction::SaveActiveToLibrary {
                         kind: self.active_export_kind,
                         tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
                     };
                 }
-                if h.add(egui::Button::new(RichText::new("Import").size(12.0).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                if glass.button(h, egui::Button::new(RichText::new("Import").size(12.0).color(text_main)), 8, None).clicked() {
                     action = HomeAction::ImportFromSaf;
                 }
-                if h.add(egui::Button::new(RichText::new(sort_lbl).size(12.0).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                if glass.button(h, egui::Button::new(RichText::new(sort_lbl).size(12.0).color(text_main)), 8, None).clicked() {
                     self.sort_order = match self.sort_order {
                         SortOrder::NewestFirst => SortOrder::NameAsc,
                         SortOrder::NameAsc => SortOrder::NewestFirst,
@@ -2219,26 +2253,22 @@ impl UnifiedHomeState {
             ui.horizontal(|h| {
                 h.label(RichText::new(title).size(22.0).strong().color(text_main));
                 h.with_layout(Layout::right_to_left(Align::Center), |rt| {
-                    if rt.add(egui::Button::new(RichText::new(sort_lbl).color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    if glass.button(rt, egui::Button::new(RichText::new(sort_lbl).color(text_main)), 8, None).clicked() {
                         self.sort_order = match self.sort_order {
                             SortOrder::NewestFirst => SortOrder::NameAsc,
                             SortOrder::NameAsc => SortOrder::NewestFirst,
                         };
                     }
-                    if rt.add(egui::Button::new(RichText::new("Import").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    if glass.button(rt, egui::Button::new(RichText::new("Import").color(text_main)), 8, None).clicked() {
                         action = HomeAction::ImportFromSaf;
                     }
-                    if rt.add(egui::Button::new(RichText::new("Save Active").color(text_main)).corner_radius(CornerRadius::same(8))).clicked() {
+                    if glass.button(rt, egui::Button::new(RichText::new("Save Active").color(text_main)), 8, None).clicked() {
                         action = HomeAction::SaveActiveToLibrary {
                             kind: self.active_export_kind,
                             tag: self.tag_filter.clone().unwrap_or_else(|| "General".into()),
                         };
                     }
-                    rt.add(
-                        egui::TextEdit::singleline(&mut self.search_query)
-                            .hint_text("Search...")
-                            .desired_width(if is_phone { 140.0 } else { 180.0 }),
-                    );
+                    Self::search_box(rt, glass, &mut self.search_query, "Search...", if is_phone { 140.0 } else { 180.0 });
                 });
             });
         }
@@ -2260,10 +2290,9 @@ impl UnifiedHomeState {
                     let pill = egui::Button::new(
                         RichText::new(lbl).size(11.5).color(if selected { Color32::WHITE } else { text_dim }),
                     )
-                    .fill(if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) })
-                    .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }))
-                    .corner_radius(CornerRadius::same(14));
-                    if h.add(pill).clicked() {
+                    .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }));
+                    let pill_fill = if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) };
+                    if glass.button(h, pill, 14, Some(pill_fill)).clicked() {
                         self.template_filter = flt;
                     }
                 }
@@ -2282,10 +2311,9 @@ impl UnifiedHomeState {
                         let pill = egui::Button::new(
                             RichText::new(lbl).size(12.0).color(if selected { Color32::WHITE } else { text_dim }),
                         )
-                        .fill(if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) })
-                        .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }))
-                        .corner_radius(CornerRadius::same(14));
-                        if rt.add(pill).clicked() {
+                        .stroke(Stroke::new(1.0, if selected { accent_blue } else { border_col }));
+                        let pill_fill = if selected { accent_blue } else { Color32::from_rgb(24, 33, 56) };
+                        if glass.button(rt, pill, 14, Some(pill_fill)).clicked() {
                             self.template_filter = flt;
                         }
                     }
@@ -2313,7 +2341,7 @@ impl UnifiedHomeState {
                         continue;
                     }
                     let (badge, badge_col) = tpl.kind.badge();
-                    let resp = egui::Frame::new()
+                    let resp = glass.behind(h, 10, None, |h| egui::Frame::new()
                         .fill(bg_card)
                         .stroke(Stroke::new(1.0, border_col))
                         .corner_radius(CornerRadius::same(10))
@@ -2327,7 +2355,7 @@ impl UnifiedHomeState {
                                 v.add_space(8.0);
                                 v.horizontal(|top| {
                                     egui::Frame::new()
-                                        .fill(Color32::from_rgb(30, 41, 59))
+                                        .fill(glass.chip_fill())
                                         .corner_radius(CornerRadius::same(5))
                                         .inner_margin(Margin::symmetric(6, 2))
                                         .show(top, |b| {
@@ -2343,7 +2371,7 @@ impl UnifiedHomeState {
                                 v.label(RichText::new(tpl.subtitle).size(11.0).color(text_dim));
                             });
                         })
-                        .response
+                        .response)
                         .interact(egui::Sense::click());
                     if resp.clicked() {
                         action = HomeAction::LaunchTemplate {
@@ -2406,14 +2434,15 @@ impl UnifiedHomeState {
         }
 
         if list.is_empty() {
-            egui::Frame::new()
+            glass.behind(ui, 10, None, |ui| egui::Frame::new()
                 .fill(bg_card)
                 .stroke(Stroke::new(1.0, border_col))
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::same(16))
                 .show(ui, |empty| {
                     empty.label(RichText::new("No documents saved in My documents yet. Tap + Create, any template above, or Import.").color(text_dim));
-                });
+                })
+                .response);
         } else {
             for doc in list {
                 let (badge, badge_col) = doc.kind.badge();
@@ -2422,7 +2451,7 @@ impl UnifiedHomeState {
                 } else {
                     Stroke::new(1.0, border_col)
                 };
-                egui::Frame::new()
+                glass.behind(ui, 10, None, |ui| egui::Frame::new()
                     .fill(bg_card)
                     .stroke(row_stroke)
                     .corner_radius(CornerRadius::same(10))
@@ -2433,7 +2462,7 @@ impl UnifiedHomeState {
                             // Phone Portrait: Clean 2-row document card (zero overlap!)
                             row.horizontal(|h| {
                                 egui::Frame::new()
-                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .fill(glass.chip_fill())
                                     .corner_radius(CornerRadius::same(6))
                                     .inner_margin(Margin::symmetric(7, 3))
                                     .show(h, |b| {
@@ -2470,7 +2499,7 @@ impl UnifiedHomeState {
                             row.add_space(6.0);
                             row.horizontal(|h| {
                                 egui::Frame::new()
-                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .fill(glass.chip_fill())
                                     .corner_radius(CornerRadius::same(10))
                                     .inner_margin(Margin::symmetric(7, 2))
                                     .show(h, |t| {
@@ -2497,7 +2526,7 @@ impl UnifiedHomeState {
                             // Tablet & Phone Landscape: Full single-row desktop layout
                             row.horizontal(|h| {
                                 egui::Frame::new()
-                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .fill(glass.chip_fill())
                                     .corner_radius(CornerRadius::same(6))
                                     .inner_margin(Margin::symmetric(8, 4))
                                     .show(h, |b| {
@@ -2511,7 +2540,7 @@ impl UnifiedHomeState {
                                 }
                                 h.add_space(16.0);
                                 egui::Frame::new()
-                                    .fill(Color32::from_rgb(30, 41, 59))
+                                    .fill(glass.chip_fill())
                                     .corner_radius(CornerRadius::same(10))
                                     .inner_margin(Margin::symmetric(8, 2))
                                     .show(h, |t| {
@@ -2550,7 +2579,8 @@ impl UnifiedHomeState {
                                 });
                             });
                         }
-                    });
+                    })
+                    .response);
                 ui.add_space(6.0);
             }
         }
@@ -2567,6 +2597,7 @@ impl UnifiedHomeState {
         text_dim: Color32,
         accent_blue: Color32,
     ) -> HomeAction {
+        let glass = self.glass();
         let mut action = HomeAction::None;
         ui.label(RichText::new("Export & Print").size(22.0).strong().color(text_main));
         ui.label(RichText::new("Exports directly to Android Storage (Downloads / Drive) via SAF, or prints natively via Android PrintManager.").color(text_dim));
@@ -2589,7 +2620,7 @@ impl UnifiedHomeState {
         };
         ui.add_space(8.0);
 
-        egui::Frame::new()
+        glass.behind(ui, 10, None, |ui| egui::Frame::new()
             .fill(bg_card)
             .stroke(Stroke::new(1.0, border_col))
             .corner_radius(CornerRadius::same(10))
@@ -2650,7 +2681,8 @@ impl UnifiedHomeState {
                         }
                     }
                 });
-            });
+            })
+            .response);
 
         action
     }
@@ -2664,11 +2696,12 @@ impl UnifiedHomeState {
         text_dim: Color32,
         accent_blue: Color32,
     ) -> HomeAction {
+        let glass = self.glass();
         let mut action = HomeAction::None;
         ui.label(RichText::new("Document Info & Protect").size(22.0).strong().color(text_main));
         ui.add_space(12.0);
 
-        egui::Frame::new()
+        glass.behind(ui, 10, None, |ui| egui::Frame::new()
             .fill(bg_card)
             .stroke(Stroke::new(1.0, border_col))
             .corner_radius(CornerRadius::same(10))
@@ -2728,7 +2761,8 @@ impl UnifiedHomeState {
                         }
                     }
                 });
-            });
+            })
+            .response);
 
         action
     }
@@ -2741,6 +2775,7 @@ impl UnifiedHomeState {
         text_main: Color32,
         text_dim: Color32,
     ) -> HomeAction {
+        let glass = self.glass();
         let mut action = HomeAction::None;
         ui.label(RichText::new("Recover Unsaved Documents").size(22.0).strong().color(text_main));
         ui.label(RichText::new("Automatic local recovery snapshots stored offline on your device.").color(text_dim));
@@ -2751,7 +2786,7 @@ impl UnifiedHomeState {
             ui.label(RichText::new("No recovery snapshots.").color(text_dim));
         }
         for entry in entries {
-            egui::Frame::new()
+            glass.behind(ui, 10, None, |ui| egui::Frame::new()
                 .fill(bg_card)
                 .stroke(Stroke::new(1.0, border_col))
                 .corner_radius(CornerRadius::same(10))
@@ -2771,7 +2806,8 @@ impl UnifiedHomeState {
                             Self::remove_recovery_file(&entry.path);
                         }
                     });
-                });
+                })
+                .response);
             ui.add_space(8.0);
         }
         action
@@ -2786,9 +2822,10 @@ impl UnifiedHomeState {
         text_dim: Color32,
         accent_blue: Color32,
     ) {
+        let glass = self.glass();
         ui.label(RichText::new("Licenses & Notice").size(22.0).strong().color(text_main));
         ui.add_space(12.0);
-        egui::Frame::new()
+        glass.behind(ui, 10, None, |ui| egui::Frame::new()
             .fill(bg_card)
             .stroke(Stroke::new(1.0, border_col))
             .corner_radius(CornerRadius::same(10))
@@ -2809,7 +2846,8 @@ impl UnifiedHomeState {
                 });
                 f.add_space(12.0);
                 self.render_license_files(f, text_main, text_dim);
-            });
+            })
+            .response);
     }
 
     /// Licence texts are copied out of the APK to `licenses/` at startup.

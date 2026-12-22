@@ -1,3 +1,13 @@
+## [Unreleased] — Molten Silica on Home (device testing pending)
+
+### Changed
+- On the Frost and Lens tiers, the Home sidebar and top bar float as glass, and cards, document rows, search and buttons are drawn by the glass shader. Solid, Clear, Reduce Glass and the editors look the same as before.
+- The glass has a brighter rim, an inner glow and a lit lower edge. Dialogs are slightly more solid so text behind them does not distract.
+
+### Fixed
+- Several glass surfaces can be on screen at once. They used to share one set of values, so all of them took the last one's size and position.
+- Light seen through the glass now moves with the background instead of running on its own clock.
+
 ## [3.7.1] — Touch scrolling fix
 
 ### Fixed

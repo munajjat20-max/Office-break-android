@@ -3,7 +3,7 @@
 ## Pipeline Overview
 - **Shader:** `native/officebreak-rust/src/shaders/molten_silica.wgsl` (WGSL compiled once via `naga` to Vulkan SPIR-V on Android).
 - **Host Integration:** `native/officebreak-rust/src/molten_gpu.rs` implements `eframe::egui_wgpu::CallbackTrait`.
-- **Resource Lifecycle:** ONE `wgpu::RenderPipeline`, ONE 96-byte `wgpu::Buffer` uniform block, and ONE `wgpu::BindGroup` are created once in `init_molten_gpu(cc)` during `OfficeBreakPcSuite::new` and stored in `egui_wgpu::Renderer::callback_resources` (zero per-frame GPU allocation).
+- **Resource Lifecycle:** ONE `wgpu::RenderPipeline`, ONE `wgpu::Buffer` with a 96-byte uniform slot per glass surface (256-byte stride, up to 256 surfaces), and ONE `wgpu::BindGroup` with a dynamic offset are created once in `init_molten_gpu(cc)` during `OfficeBreakPcSuite::new` and stored in `egui_wgpu::Renderer::callback_resources` (zero per-frame GPU allocation).
 
 ## Optical Stages Inside `molten_silica.wgsl`
 1. **Rounded-Rect SDF (`sd_rounded_box`):** Anti-aliased 1px rounded mask matching each dialog's corner radius.

@@ -32,7 +32,7 @@ use crate::android_saf_bridge::{
     self, NativeBridgeEvent, APP_DOC_BREAK, APP_ECLIPSE_BREAK, APP_SLIDE_BREAK,
 };
 use crate::molten_gpu;
-use crate::molten_silica::{self, SilicaPalette};
+use crate::molten_silica::{self, Glass, SilicaPalette, SilicaTier};
 use crate::save_folder::{self, FolderCopies, IntroChoice};
 use crate::storage::{self, SnapshotClock};
 use crate::unified_home::{
@@ -2319,20 +2319,29 @@ impl eframe::App for OfficeBreakPcSuite {
         if self.show_home || folder_panel {
             molten_silica::paint_ambient_backdrop(ui.ctx(), tier, self.home.options.reduce_motion);
         }
-        let top_bg = pal.bg_topbar;
+        // On Home the bar floats as a glass slab below the status bar; editors keep the flat bar.
+        let floating = tier.is_gpu() && (self.show_home || folder_panel);
+        let glass = Glass {
+            tier: if floating { tier } else { SilicaTier::Solid },
+            reduce_motion: self.home.options.reduce_motion,
+        };
+        let top_bg = if floating { Color32::TRANSPARENT } else { pal.bg_topbar };
+        let side_pad = if is_compact { 8 } else { 10 };
+        let bar_frame = if floating {
+            egui::Frame::NONE
+                .inner_margin(Margin::symmetric(side_pad - 2, 4))
+                .outer_margin(Margin { left: 6, right: 6, top: top_pad, bottom: 0 })
+        } else {
+            egui::Frame::NONE
+                .fill(top_bg)
+                .stroke(Stroke::new(1.0, pal.border_subtle))
+                .inner_margin(Margin { left: side_pad, right: side_pad, top: top_pad, bottom: 4 })
+        };
         let top_resp = egui::Panel::top("office_break_suite_switcher")
-            .frame(
-                egui::Frame::NONE
-                    .fill(top_bg)
-                    .stroke(Stroke::new(1.0, pal.border_subtle))
-                    .inner_margin(Margin {
-                        left: if is_compact { 8 } else { 10 },
-                        right: if is_compact { 8 } else { 10 },
-                        top: top_pad,
-                        bottom: 4,
-                    }),
-            )
+            .show_separator_line(!floating)
+            .frame(bar_frame)
             .show(ui, |bar| {
+                let bar_slot = bar.painter().add(egui::Shape::Noop);
                 let prev_vis = bar.style().visuals.clone();
                 bar.style_mut().visuals.selection.bg_fill = Color32::from_rgb(37, 99, 235);
                 bar.style_mut().visuals.selection.stroke = Stroke::new(1.0, Color32::from_rgb(96, 165, 250));
@@ -2357,14 +2366,13 @@ impl eframe::App for OfficeBreakPcSuite {
                                 .strong()
                                 .color(Color32::WHITE),
                         )
-                        .fill(if menu_active {
+                        .min_size(vec2(touch.max(30.0), touch));
+                        let menu_fill = if menu_active {
                             Color32::from_rgb(37, 99, 235)
                         } else {
                             Color32::from_rgb(30, 41, 59)
-                        })
-                        .min_size(vec2(touch.max(30.0), touch))
-                        .corner_radius(CornerRadius::same(10));
-                        if h.add(menu_btn).clicked() {
+                        };
+                        if glass.button(h, menu_btn, 10, Some(menu_fill)).clicked() {
                             self.home.sidebar_open_compact = !self.home.sidebar_open_compact;
                             self.show_compact_tools = false;
                         }
@@ -2379,14 +2387,13 @@ impl eframe::App for OfficeBreakPcSuite {
                             Color32::from_rgb(203, 213, 225)
                         }),
                     )
-                    .fill(if self.show_home {
+                    .min_size(vec2(home_min_w, touch));
+                    let home_fill = if self.show_home {
                         Color32::from_rgb(37, 99, 235)
                     } else {
                         Color32::from_rgb(24, 33, 56)
-                    })
-                    .min_size(vec2(home_min_w, touch))
-                    .corner_radius(CornerRadius::same(14));
-                    if h.add(home_btn).clicked() {
+                    };
+                    if glass.button(h, home_btn, 14, Some(home_fill)).clicked() {
                         self.show_home = true;
                         self.context_menu_pos = None;
                         self.show_compact_tools = false;
@@ -2416,14 +2423,9 @@ impl eframe::App for OfficeBreakPcSuite {
                                                 (SuiteKind::SlideBreak, "P + Slide"),
                                             ] {
                                                 let (_, col) = kind.badge();
-                                                if th
-                                                    .add(
-                                                        egui::Button::new(RichText::new(lbl).size(12.0).strong().color(col))
-                                                            .corner_radius(CornerRadius::same(14))
-                                                            .min_size(vec2(0.0, 26.0)),
-                                                    )
-                                                    .clicked()
-                                                {
+                                                let new_btn = egui::Button::new(RichText::new(lbl).size(12.0).strong().color(col))
+                                                    .min_size(vec2(0.0, 26.0));
+                                                if glass.button(th, new_btn, 14, None).clicked() {
                                                     let name = format!("Document.{}", kind.ext());
                                                     self.create_document(kind, &name, "blank", false, th.ctx());
                                                 }
@@ -2517,14 +2519,13 @@ impl eframe::App for OfficeBreakPcSuite {
                             let tools_btn = egui::Button::new(
                                 RichText::new("•••").size(12.0).strong().color(Color32::WHITE),
                             )
-                            .fill(if self.show_compact_tools {
+                            .min_size(vec2(touch.max(34.0), touch));
+                            let tools_fill = if self.show_compact_tools {
                                 Color32::from_rgb(37, 99, 235)
                             } else {
                                 Color32::from_rgb(30, 41, 59)
-                            })
-                            .min_size(vec2(touch.max(34.0), touch))
-                            .corner_radius(CornerRadius::same(10));
-                            if rt.add(tools_btn).clicked() {
+                            };
+                            if glass.button(rt, tools_btn, 10, Some(tools_fill)).clicked() {
                                 self.show_compact_tools = !self.show_compact_tools;
                                 self.home.sidebar_open_compact = false;
                             }
@@ -2535,7 +2536,7 @@ impl eframe::App for OfficeBreakPcSuite {
                             } else {
                                 Color32::from_rgb(30, 41, 59)
                             };
-                            if rt.add(egui::Button::new(RichText::new(kbd_label).size(12.0).color(Color32::WHITE)).fill(kbd_fill).corner_radius(CornerRadius::same(12))).clicked() {
+                            if glass.button(rt, egui::Button::new(RichText::new(kbd_label).size(12.0).color(Color32::WHITE)), 12, Some(kbd_fill)).clicked() {
                                 self.touch_keyboard_locked = !self.touch_keyboard_locked;
                                 if self.touch_keyboard_locked {
                                     self.android_app.hide_soft_input(true);
@@ -2548,16 +2549,16 @@ impl eframe::App for OfficeBreakPcSuite {
                             } else {
                                 Color32::from_rgb(30, 41, 59)
                             };
-                            if rt.add(egui::Button::new(RichText::new("Draw").size(12.0).color(Color32::WHITE)).fill(draw_fill).corner_radius(CornerRadius::same(10))).clicked() {
+                            if glass.button(rt, egui::Button::new(RichText::new("Draw").size(12.0).color(Color32::WHITE)), 10, Some(draw_fill)).clicked() {
                                 self.draw_mode_active = !self.draw_mode_active;
                             }
-                            if rt.add(egui::Button::new(RichText::new("A+").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            if glass.button(rt, egui::Button::new(RichText::new("A+").size(12.0).color(btn_col)), 10, None).clicked() {
                                 self.pending_canvas_zoom = Some(1.12);
                             }
-                            if rt.add(egui::Button::new(RichText::new("A-").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            if glass.button(rt, egui::Button::new(RichText::new("A-").size(12.0).color(btn_col)), 10, None).clicked() {
                                 self.pending_canvas_zoom = Some(0.88);
                             }
-                            if rt.add(egui::Button::new(RichText::new("PDF").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            if glass.button(rt, egui::Button::new(RichText::new("PDF").size(12.0).color(btn_col)), 10, None).clicked() {
                                 if let Some(idx) = self.active_tab_idx {
                                     if let Some(t) = self.tabs.get(idx) {
                                         self.home.active_export_kind = t.kind;
@@ -2567,7 +2568,7 @@ impl eframe::App for OfficeBreakPcSuite {
                                 self.home.section = HomeSection::ExportPrint;
                                 self.show_home = true;
                             }
-                            if rt.add(egui::Button::new(RichText::new("Open").size(12.0).color(btn_col)).corner_radius(CornerRadius::same(10))).clicked() {
+                            if glass.button(rt, egui::Button::new(RichText::new("Open").size(12.0).color(btn_col)), 10, None).clicked() {
                                 self.launch_import_picker();
                             }
                         }
@@ -2575,6 +2576,8 @@ impl eframe::App for OfficeBreakPcSuite {
                 });
 
                 bar.style_mut().visuals = prev_vis;
+                let slab = bar.min_rect().expand2(vec2(f32::from(side_pad - 2), 4.0));
+                glass.fill_slot(bar, bar_slot, slab, 16, None);
 
                 if let Some((a, b)) = swap_pair {
                     self.tabs.swap(a, b);
@@ -2595,6 +2598,7 @@ impl eframe::App for OfficeBreakPcSuite {
             .round();
         if bottom_pad >= 1.0 {
             egui::Panel::bottom("ob_system_bottom_inset")
+                .show_separator_line(!floating)
                 .exact_size(bottom_pad)
                 .resizable(false)
                 .frame(egui::Frame::NONE.fill(top_bg))
