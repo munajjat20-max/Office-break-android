@@ -280,7 +280,7 @@ pub fn molten_gpu_surface(
             lx,
             ly,
             if reduce_motion { 1.0 } else { 0.0 },
-            0.0,
+            mat.min_alpha,
         ],
     };
 

@@ -32,7 +32,7 @@ use crate::android_saf_bridge::{
     self, NativeBridgeEvent, APP_DOC_BREAK, APP_ECLIPSE_BREAK, APP_SLIDE_BREAK,
 };
 use crate::molten_gpu;
-use crate::molten_silica::{self, Glass, SilicaPalette, SilicaTier};
+use crate::molten_silica::{self, Glass, SilicaPalette};
 use crate::save_folder::{self, FolderCopies, IntroChoice};
 use crate::storage::{self, SnapshotClock};
 use crate::unified_home::{
@@ -1160,7 +1160,8 @@ impl OfficeBreakPcSuite {
             SuiteKind::SlideBreak => {
                 let (slide, tx, inbox) = build_slide_app(id, ctx);
                 if let Some(param) = template_param {
-                    let params = if param.is_empty() {
+                    // DeckCraft has no template called "blank"; a plain new deck takes no parameters.
+                    let params = if param.is_empty() || param == "blank" {
                         json!({})
                     } else if is_theme {
                         json!({ "theme": param })
@@ -2025,13 +2026,13 @@ impl OfficeBreakPcSuite {
         let screen = ctx.content_rect();
         let width = (screen.width() - 24.0).clamp(240.0, 520.0);
         let pos = pos2(screen.left() + 12.0, (screen.bottom() - bottom_pad - 84.0).max(80.0));
-        let tier = self.home.effective_silica_tier();
+        let glass = self.home.glass();
         let mut dismiss = false;
         Area::new(Id::unique("ob_editor_notice"))
             .fixed_pos(pos)
             .order(Order::Foreground)
             .show(ctx, |ui| {
-                SilicaPalette::from_tier(tier).floating_bar_frame().show(ui, |bar| {
+                glass.floating_bar(ui, |bar| {
                     bar.set_max_width(width);
                     bar.horizontal_wrapped(|h| {
                         h.label(RichText::new(message).size(12.5).color(Color32::WHITE));
@@ -2092,9 +2093,15 @@ impl OfficeBreakPcSuite {
         let Some(pos) = self.context_menu_pos else { return };
         let screen_w = ctx.content_rect().width().max(320.0);
         let max_bar_w = (screen_w - 24.0).min(360.0);
+        // In a spreadsheet the bar goes below the finger when it would cover the ribbon.
+        let cells_top = match self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| &t.engine) {
+            Some(TabEngine::Sheet(sheet, _, _)) => sheet.grid.cells_rect.map_or(0.0, |r| r.top()),
+            _ => 0.0,
+        };
+        let above = (pos.y - 54.0).max(70.0);
         let anchor = pos2(
             (pos.x - max_bar_w * 0.5).clamp(12.0, (screen_w - max_bar_w - 12.0).max(12.0)),
-            (pos.y - 54.0).max(70.0),
+            if above < cells_top { pos.y.max(cells_top) + 28.0 } else { above },
         );
         let mut dismiss = false;
         let active_kind = self.active_tab_idx.and_then(|i| self.tabs.get(i)).map(|t| t.kind);
@@ -2103,9 +2110,7 @@ impl OfficeBreakPcSuite {
             .fixed_pos(anchor)
             .order(Order::Foreground)
             .show(ctx, |ui| {
-                SilicaPalette::from_tier(self.home.effective_silica_tier())
-                    .floating_bar_frame()
-                    .show(ui, |bar| {
+                self.home.glass().floating_bar(ui, |bar| {
                         bar.set_max_width(max_bar_w);
                         bar.horizontal_wrapped(|h| {
                             let c = Color32::WHITE;
@@ -2316,21 +2321,23 @@ impl eframe::App for OfficeBreakPcSuite {
         let close_size = if is_phone { vec2(touch * 0.9, touch * 0.9) } else { vec2(22.0, 20.0) };
         let tier = self.home.effective_silica_tier();
         let pal = SilicaPalette::from_tier(tier);
-        if self.show_home || folder_panel {
+        let glass = self.home.glass();
+        let floating = tier.is_gpu();
+        let on_home = self.show_home || folder_panel;
+        if on_home {
             molten_silica::paint_ambient_backdrop(ui.ctx(), tier, self.home.options.reduce_motion);
+        } else if floating {
+            // Behind the bar only; the editor covers the rest. Kept still to save battery while typing.
+            let painter = ui.ctx().layer_painter(egui::LayerId::background());
+            painter.rect_filled(screen_rect, 0.0, pal.bg_canvas);
         }
-        // On Home the bar floats as a glass slab below the status bar; editors keep the flat bar.
-        let floating = tier.is_gpu() && (self.show_home || folder_panel);
-        let glass = Glass {
-            tier: if floating { tier } else { SilicaTier::Solid },
-            reduce_motion: self.home.options.reduce_motion,
-        };
-        let top_bg = if floating { Color32::TRANSPARENT } else { pal.bg_topbar };
+        // On the shader tiers the bar floats as a glass slab below the status bar.
+        let top_bg = if floating && on_home { Color32::TRANSPARENT } else { pal.bg_topbar };
         let side_pad = if is_compact { 8 } else { 10 };
         let bar_frame = if floating {
             egui::Frame::NONE
                 .inner_margin(Margin::symmetric(side_pad - 2, 4))
-                .outer_margin(Margin { left: 6, right: 6, top: top_pad, bottom: 0 })
+                .outer_margin(Margin { left: 6, right: 6, top: top_pad, bottom: if on_home { 0 } else { 5 } })
         } else {
             egui::Frame::NONE
                 .fill(top_bg)
@@ -2357,6 +2364,7 @@ impl eframe::App for OfficeBreakPcSuite {
                 bar.allocate_ui_with_layout(vec2(row_w, row_h), Layout::left_to_right(Align::Center), |h| {
                     h.set_min_height(row_h);
                     h.spacing_mut().item_spacing.x = if is_compact { 5.0 } else { 6.0 };
+                    let mut track = glass.track(h);
 
                     if is_phone && self.show_home {
                         let menu_active = self.home.sidebar_open_compact;
@@ -2393,7 +2401,7 @@ impl eframe::App for OfficeBreakPcSuite {
                     } else {
                         Color32::from_rgb(24, 33, 56)
                     };
-                    if glass.button(h, home_btn, 14, Some(home_fill)).clicked() {
+                    if glass.choice(h, &mut track, home_btn, 14, self.show_home, home_fill).clicked() {
                         self.show_home = true;
                         self.context_menu_pos = None;
                         self.show_compact_tools = false;
@@ -2437,8 +2445,15 @@ impl eframe::App for OfficeBreakPcSuite {
                                                 let tab_title = self.tabs[i].title.clone();
                                                 let is_active = !self.show_home && self.active_tab_idx == Some(i);
                                                 let (badge, badge_col) = tab_kind.badge();
-                                                let fill = pal.tab_pill_fill(is_active, badge_col);
-                                                let stroke = if is_active {
+                                                let pill_slot = th.painter().add(egui::Shape::Noop);
+                                                let fill = if floating {
+                                                    Color32::TRANSPARENT
+                                                } else {
+                                                    pal.tab_pill_fill(is_active, badge_col)
+                                                };
+                                                let stroke = if floating {
+                                                    Stroke::NONE
+                                                } else if is_active {
                                                     Stroke::new(1.2, badge_col)
                                                 } else {
                                                     Stroke::new(1.0, Color32::from_rgb(42, 56, 88))
@@ -2452,7 +2467,8 @@ impl eframe::App for OfficeBreakPcSuite {
                                                         // Centre the title on the close button.
                                                         pill.spacing_mut().interact_size.y = close_size.y;
                                                         pill.horizontal(|ph| {
-                                                            ph.label(RichText::new(badge).strong().size(12.0).color(badge_col));
+                                                            let badge_text = if floating && is_active { Color32::WHITE } else { badge_col };
+                                                            ph.label(RichText::new(badge).strong().size(12.0).color(badge_text));
                                                             let max_chars = if is_compact { 10 } else { 14 };
                                                             let short_title: String = if tab_title.chars().count() > max_chars {
                                                                 format!("{}…", tab_title.chars().take(max_chars - 1).collect::<String>())
@@ -2497,7 +2513,13 @@ impl eframe::App for OfficeBreakPcSuite {
                                                         });
                                                     })
                                                     .response;
-                                                if is_active {
+                                                // Keeps the highlight inside the strip when the tab is scrolled half out.
+                                                let shown = pill_resp.rect.intersect(th.clip_rect());
+                                                if floating && is_active && shown.is_positive() {
+                                                    track.select(shown, badge_col.gamma_multiply(0.62).to_opaque());
+                                                } else if floating && !is_active {
+                                                    glass.fill_slot(th, pill_slot, pill_resp.rect, 14, None);
+                                                } else if is_active {
                                                     molten_silica::paint_sliding_tab_highlight(
                                                         th,
                                                         pill_resp.rect,
@@ -2573,6 +2595,7 @@ impl eframe::App for OfficeBreakPcSuite {
                             }
                         }
                     });
+                    glass.flow(h, Id::unique("ob_flow_tabs"), track, 14);
                 });
 
                 bar.style_mut().visuals = prev_vis;
@@ -2613,7 +2636,7 @@ impl eframe::App for OfficeBreakPcSuite {
                 .fixed_pos(pop_pos)
                 .order(Order::Foreground)
                 .show(ui.ctx(), |pui| {
-                    pal.floating_bar_frame().show(pui, |box_ui| {
+                    glass.floating_bar(pui, |box_ui| {
                         box_ui.set_max_width(pop_w);
                         box_ui.horizontal_wrapped(|h| {
                             h.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -2730,9 +2753,7 @@ impl eframe::App for OfficeBreakPcSuite {
                     .max_width(max_w)
                     .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
                     .show(ui.ctx(), |w| {
-                        if let Some(win_rect) = w.ctx().memory(|m| m.area_rect(w.layer_id().id)) {
-                            molten_silica::paint_glass_surface_effects(w, win_rect, 16.0, tier, self.home.options.reduce_motion);
-                        }
+                        glass.dialog(w);
                         w.horizontal(|hdr| {
                             hdr.label(RichText::new("Close Tab?").size(16.5).strong().color(pal.text_main));
                             hdr.with_layout(Layout::right_to_left(Align::Center), |rt| {
@@ -2748,19 +2769,13 @@ impl eframe::App for OfficeBreakPcSuite {
                         w.label(RichText::new(note).size(12.5).color(pal.text_dim));
                         w.add_space(12.0);
                         w.horizontal_wrapped(|h| {
-                            if h.add(
-                                egui::Button::new(RichText::new("Save & Close").strong().color(Color32::WHITE))
-                                    .fill(pal.accent_blue)
-                                    .corner_radius(CornerRadius::same(8)),
-                            ).clicked() {
+                            let save = egui::Button::new(RichText::new("Save & Close").strong().color(Color32::WHITE));
+                            if glass.button(h, save, 8, Some(pal.accent_blue)).clicked() {
                                 do_save_close = true;
                             }
-                            if h.add(
-                                egui::Button::new(RichText::new("Discard & Close").color(Color32::from_rgb(248, 113, 113)))
-                                    .fill(Color32::from_rgb(30, 20, 30))
-                                    .stroke(Stroke::new(1.0, Color32::from_rgb(127, 29, 29)))
-                                    .corner_radius(CornerRadius::same(8)),
-                            ).clicked() {
+                            let discard = egui::Button::new(RichText::new("Discard & Close").color(Color32::from_rgb(248, 113, 113)))
+                                .stroke(Stroke::new(1.0, Color32::from_rgb(127, 29, 29)));
+                            if glass.button(h, discard, 8, Some(Color32::from_rgb(30, 20, 30))).clicked() {
                                 do_discard_close = true;
                             }
                             if h.add(

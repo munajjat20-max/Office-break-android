@@ -1,11 +1,16 @@
 ## [Unreleased] — Molten Silica on Home (device testing pending)
 
 ### Changed
-- On the Frost and Lens tiers, the Home sidebar and top bar float as glass, and cards, document rows, search and buttons are drawn by the glass shader. Solid, Clear, Reduce Glass and the editors look the same as before.
-- The glass has a brighter rim, an inner glow and a lit lower edge. Dialogs are slightly more solid so text behind them does not distract.
+- On the Frost and Lens tiers, the Home sidebar and top bar float as glass, and cards, document rows, search and buttons are drawn by the glass shader. The top bar, tabs, dialogs and the Cut/Copy bar are glass over the editors too.
+- The highlight flows like liquid to the item you pick: sidebar, tabs, template filters and Settings. Reduce Motion turns this off.
+- Settings is split into General, Appearance, Editors, Fonts and About, with on/off switches. Editor size is only shown on phones, where it applies.
+- The glass has a brighter rim, an inner glow and a lit lower edge. Page text no longer shows through dialogs.
 
 ### Fixed
 - Several glass surfaces can be on screen at once. They used to share one set of values, so all of them took the last one's size and position.
+- Opening an editor no longer changes the spacing on Home, which pushed the last sidebar items off screen.
+- A new blank presentation no longer reports "no template blank".
+- In spreadsheets, the Cut/Copy/Paste bar no longer covers the ribbon.
 - Light seen through the glass now moves with the background instead of running on its own clock.
 
 ## [3.7.1] — Touch scrolling fix

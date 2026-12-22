@@ -12,7 +12,7 @@ struct Uniforms {
     tint: vec4<f32>,
     // x, y = pointer pos (logical pts, <0 if inactive); z = tier (1=Clear, 2=Frost, 3=Lens); w = presence (0..1)
     interaction: vec4<f32>,
-    // x, y = normalized directional light vector; z = reduce_motion (0 or 1); w = reserved
+    // x, y = normalized directional light vector; z = reduce_motion (0 or 1); w = lowest body alpha
     lighting: vec4<f32>,
 };
 
@@ -178,7 +178,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     glass_rgb = min(glass_rgb, vec3<f32>(1.0));
 
     // The lit edge is more solid than the body, so it stays crisp over any backdrop.
-    let out_alpha = clamp(tint_a + 0.14 + rim_line + glow * 0.5, 0.0, 0.94) * mask * presence;
+    let out_alpha = max(clamp(tint_a + 0.14 + rim_line + glow * 0.5, 0.0, 0.94), u.lighting.w) * mask * presence;
 
     // Premultiplied alpha output
     return vec4<f32>(glass_rgb * out_alpha, out_alpha);
