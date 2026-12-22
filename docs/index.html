@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#090d16" />
+  <meta name="theme-color" content="#070b16" />
   <meta
     name="description"
     content="Office Break — PC-Class Offline Office Suite for Android. 100% offline, zero INTERNET permission, powered by native Rust, egui, and wgpu."
@@ -19,12 +19,7 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="ambient-bg" aria-hidden="true">
-    <div class="glow glow-blue"></div>
-    <div class="glow glow-emerald"></div>
-    <div class="glow glow-amber"></div>
-  </div>
-
+  <div class="melt" aria-hidden="true"><i></i><i></i><i></i></div>
   <header class="site-header">
     <div class="container header-inner">
       <a href="#top" class="brand" aria-label="Office Break Home">
@@ -51,6 +46,7 @@
       </button>
 
       <nav class="primary-nav" id="primaryNav" aria-label="Primary">
+        <a href="#molten">Molten Silica</a>
         <a href="#suite">Suite</a>
         <a href="#architecture">Tech Specs</a>
         <a href="#releases">Releases</a>
@@ -80,14 +76,9 @@
             <span id="previewBadge" class="preview-pill" hidden>Preview Mode</span>
           </div>
 
-          <h1 class="hero-title">
-            Office Break
-            <span class="hero-tagline">PC-Class Offline Office Suite for Android.</span>
-          </h1>
+          <h1 class="splash"><span class="name">Office Break</span> <span class="rust">Pure Rust</span> <span class="with">with Molten Silica</span></h1>
 
-          <p class="hero-description">
-            Edit rich documents, crunch native spreadsheets, and present slide decks at 60+ FPS with zero WebView overhead, zero telemetry, and zero network access.
-          </p>
+          <p class="lead">Liquid glass on the outside, native Rust inside. <strong>Office Break</strong> edits documents, spreadsheets and slides natively on Android. No account, no telemetry, no internet permission.</p>
 
           <div class="cta-group">
             <a
@@ -150,148 +141,41 @@
             </div>
           </div>
 
-          <ul class="trust-badges" aria-label="Security and architecture highlights">
-            <li class="trust-badge">
-              <span class="badge-icon" aria-hidden="true">&#10003;</span>
-              100% Offline
-            </li>
-            <li class="trust-badge">
-              <span class="badge-icon" aria-hidden="true">&#128274;</span>
-              No Internet Permission
-            </li>
-            <li class="trust-badge">
-              <span class="badge-icon" aria-hidden="true">&#9889;</span>
-              Native Rust + wgpu
-            </li>
-            <li class="trust-badge">
-              <span class="badge-icon" aria-hidden="true">&#9881;</span>
-              ARM64
-            </li>
-          </ul>
         </div>
 
-        <!-- Live Release Telemetry Card -->
-        <aside class="hero-card glass-card" aria-label="Latest release summary">
-          <div class="hero-card-header">
-            <span class="eyebrow">Latest Android Build</span>
-            <button type="button" id="refreshReleaseBtn" class="icon-btn" title="Refresh from GitHub Releases API" aria-label="Refresh release data">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="23 4 23 10 17 10" />
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-              </svg>
-              <span>Refresh</span>
-            </button>
-          </div>
-
-          <div class="release-stat-grid">
-            <div class="stat-box">
-              <span class="stat-label">Version Tag</span>
-              <strong class="stat-value" id="statVersion">—</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">APK Size</span>
-              <strong class="stat-value" id="statSize">—</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">Published</span>
-              <strong class="stat-value" id="statDate">—</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">Total downloads</span>
-              <strong class="stat-value" id="statDownloads">—</strong>
-            </div>
-          </div>
-
-          <div class="asset-file-row">
-            <span class="asset-label">Package:</span>
-            <code id="statAssetName" class="asset-name">Waiting for GitHub API…</code>
-          </div>
-
-          <div class="mini-suite-pills" aria-hidden="true">
-            <span class="mini-pill pill-doc">Doc Break</span>
-            <span class="mini-pill pill-sheet">Eclipse Break</span>
-            <span class="mini-pill pill-slide">Slide Break</span>
-          </div>
-        </aside>
+        <figure class="tablet"><img src="./assets/home.webp" width="1600" height="1065" alt="Office Break home screen with templates and recent documents"></figure>
       </div>
     </section>
 
-    <!-- 3-in-1 Suite Showcase -->
-    <section id="suite" class="section">
+    <section id="molten" class="section">
       <div class="container">
-        <div class="section-header">
-          <span class="eyebrow">3-in-1 Native Productivity</span>
-          <h2>Three Focused Modules. One Binary.</h2>
-          <p>
-            Built from the ground up in Rust so documents, spreadsheets, and presentations share one ultra-fast GPU-accelerated core.
-          </p>
+        <h2 class="gradient">Molten Silica.</h2>
+        <p>Office Break's own liquid-glass material, drawn natively by a WGSL shader on your GPU: frosted blur, bevel refraction, colour dispersion and a glow where you touch. Pick a tier.</p>
+        <div class="stage" data-tier="frost">
+          <div class="pane glass"><h3>Touch the glass</h3><p id="tierText">Clear, plus frosted depth and richer layering. The app's default.</p></div>
+          <div class="tiers" role="group" aria-label="Molten Silica tier">
+            <button type="button" data-tier="solid" data-text="Flat and opaque, for the lightest GPU load." aria-pressed="false">Solid</button>
+            <button type="button" data-tier="clear" data-text="Translucent glass, specular rims, soft shadows and motion." aria-pressed="false">Clear</button>
+            <button type="button" data-tier="frost" data-text="Clear, plus frosted depth and richer layering. The app's default." aria-pressed="true">Frost</button>
+            <button type="button" data-tier="lens" data-text="Frost, plus stronger refractive edges and touch glow." aria-pressed="false">Lens</button>
+          </div>
         </div>
+        <p class="note">A web approximation of the in-app shader.</p>
+      </div>
+    </section>
 
-        <div class="suite-grid">
-          <article class="glass-card suite-card accent-doc">
-            <div class="suite-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="8" y1="13" x2="16" y2="13" />
-                <line x1="8" y1="17" x2="13" y2="17" />
-              </svg>
-            </div>
-            <div class="suite-badge">WordCraft</div>
-            <h3>Doc Break</h3>
-            <p>
-              Rich document editing and formatting with desktop-grade layout capabilities, crisp typography, and offline pagination.
-            </p>
-            <ul class="suite-bullets">
-              <li>Desktop-style layout &amp; styling controls</li>
-              <li>55 bundled offline open-source fonts</li>
-              <li>Responsive touch &amp; hardware keyboard input</li>
-            </ul>
-          </article>
-
-          <article class="glass-card suite-card accent-sheet">
-            <div class="suite-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <line x1="3" y1="9" x2="21" y2="9" />
-                <line x1="3" y1="15" x2="21" y2="15" />
-                <line x1="9" y1="3" x2="9" y2="21" />
-                <line x1="15" y1="3" x2="15" y2="21" />
-              </svg>
-            </div>
-            <div class="suite-badge">GridCraft</div>
-            <h3>Eclipse Break</h3>
-            <p>
-              Fast, responsive spreadsheets and data crunching powered by native Rust — instant scrolling and recalculation without JS stalls.
-            </p>
-            <ul class="suite-bullets">
-              <li>Zero-garbage-collection formula engine</li>
-              <li>Smooth panning across dense workbooks</li>
-              <li>Local-first storage with auto-backup</li>
-            </ul>
-          </article>
-
-          <article class="glass-card suite-card accent-slide">
-            <div class="suite-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="4" width="20" height="14" rx="2" />
-                <path d="M8 21h8" />
-                <path d="M12 18v3" />
-                <polygon points="10 8 15 11 10 14 10 8" fill="currentColor" stroke="none" />
-              </svg>
-            </div>
-            <div class="suite-badge">DeckCraft</div>
-            <h3>Slide Break</h3>
-            <p>
-              Smooth presentation creation and viewing without WebView lag, rendered directly onto Android surfaces via GPU shaders.
-            </p>
-            <ul class="suite-bullets">
-              <li>Hardware-accelerated slide transitions</li>
-              <li>Crisp vector shapes &amp; typography</li>
-              <li>Reliable offline deck playback anywhere</li>
-            </ul>
-          </article>
-        </div>
+    <section id="suite" class="section">
+      <div class="split doc">
+        <figure class="tablet"><img src="./assets/doc.webp" width="1600" height="1065" alt="Doc Break editing a blank document"></figure>
+        <div><h2>Doc Break</h2><p>Write and format rich documents with desktop-style layout and offline pagination.</p><ul class="chips"><li>WordCraft</li><li>55 bundled fonts</li><li>Styles and layout</li><li>Touch and keyboard</li></ul></div>
+      </div>
+      <div class="split flip sheet">
+        <figure class="tablet"><img src="./assets/sheet.webp" width="1600" height="1065" alt="Eclipse Break showing an empty spreadsheet"></figure>
+        <div><h2>Eclipse Break</h2><p>Work through large spreadsheets with a native Rust formula engine.</p><ul class="chips"><li>GridCraft</li><li>Formulas</li><li>Smooth panning</li><li>Auto-backup</li></ul></div>
+      </div>
+      <div class="split slide">
+        <figure class="tablet"><img src="./assets/slide.webp" width="1600" height="1026" alt="Slide Break editing a title slide"></figure>
+        <div><h2>Slide Break</h2><p>Build and present slide decks, rendered on the GPU without a WebView.</p><ul class="chips"><li>DeckCraft</li><li>Transitions</li><li>Vector shapes</li><li>Offline playback</li></ul></div>
       </div>
     </section>
 
@@ -299,8 +183,7 @@
     <section id="architecture" class="section">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow">Architecture &amp; Privacy</span>
-          <h2>Engineered Like Desktop Software</h2>
+          <h2>Real software, not a web page.</h2>
           <p>
             No Electron, no hidden Chromium wrapper, and no cloud lock-in — just pure native code running locally on your device.
           </p>
@@ -346,14 +229,55 @@
     <section id="releases" class="section">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow">GitHub Releases Integration</span>
-          <h2>Release Notes &amp; Changelog</h2>
-          <p>
-            Fetched live from GitHub Releases and cached in <code>sessionStorage</code> for 1 minute to respect API rate limits.
-          </p>
+          <h2>What changed.</h2>
+          <p>Release notes come straight from GitHub.</p>
         </div>
 
         <div class="releases-stack">
+        <!-- Live Release Telemetry Card -->
+        <aside class="hero-card" aria-label="Latest release summary">
+          <div class="hero-card-header">
+            <span class="eyebrow">Latest Android Build</span>
+            <button type="button" id="refreshReleaseBtn" class="icon-btn" title="Refresh from GitHub Releases API" aria-label="Refresh release data">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div class="release-stat-grid">
+            <div class="stat-box">
+              <span class="stat-label">Version Tag</span>
+              <strong class="stat-value" id="statVersion">—</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">APK Size</span>
+              <strong class="stat-value" id="statSize">—</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Published</span>
+              <strong class="stat-value" id="statDate">—</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Total downloads</span>
+              <strong class="stat-value" id="statDownloads">—</strong>
+            </div>
+          </div>
+
+          <div class="asset-file-row">
+            <span class="asset-label">Package:</span>
+            <code id="statAssetName" class="asset-name">Waiting for GitHub API…</code>
+          </div>
+
+          <div class="mini-suite-pills" aria-hidden="true">
+            <span class="mini-pill pill-doc">Doc Break</span>
+            <span class="mini-pill pill-sheet">Eclipse Break</span>
+            <span class="mini-pill pill-slide">Slide Break</span>
+          </div>
+        </aside>
+
           <!-- Latest Release Notes Card -->
           <article class="glass-card release-notes-card" aria-live="polite">
             <div class="release-card-head">
@@ -402,8 +326,7 @@
     <section id="install" class="section">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow">Android Sideload Guide</span>
-          <h2>Install in Three Quick Steps</h2>
+          <h2>Get it running.</h2>
           <p>
             Office Break distributes directly as a signed ARM64 APK outside app store walled gardens.
           </p>
@@ -463,5 +386,6 @@
   </footer>
 
   <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/molten.js"></script>
 </body>
 </html>

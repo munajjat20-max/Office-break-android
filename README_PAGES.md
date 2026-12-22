@@ -42,7 +42,7 @@ This directory contains a zero-build, mobile-first static landing and APK distri
 
 On page load, `docs/js/githubApi.js` queries GitHub's public unauthenticated REST API:
 - `GET https://api.github.com/repos/munajjat20-max/Office-break-android/releases/latest`
-- `GET https://api.github.com/repos/munajjat20-max/Office-break-android/releases?per_page=15`
+- `GET https://api.github.com/repos/munajjat20-max/Office-break-android/releases?per_page=100`
 
 ### Extracted Metadata
 - **Version tag** (`tag_name`, e.g., `v0.18.1`) and **publish date** (`published_at`).
