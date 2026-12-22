@@ -13,7 +13,6 @@ function getElements(doc = document) {
     primaryNav: doc.getElementById('primaryNav'),
     releaseStatusBadge: doc.getElementById('releaseStatusBadge'),
     releaseStatusText: doc.getElementById('releaseStatusText'),
-    previewBadge: doc.getElementById('previewBadge'),
     primaryDownloadBtn: doc.getElementById('primaryDownloadBtn'),
     primaryBtnLabel: doc.getElementById('primaryBtnLabel'),
     primaryBtnMeta: doc.getElementById('primaryBtnMeta'),
@@ -182,7 +181,6 @@ function renderChangelogAccordion(doc, container, countEl, releases, state) {
 
 export function renderReleaseState(state, doc = document) {
   const els = getElements(doc);
-  els.previewBadge.hidden = !state.isPreview;
 
   const cacheLabel = state.fromCache ? ' · Cached (1m)' : '';
 
@@ -305,7 +303,6 @@ export function renderReleaseState(state, doc = document) {
 
 export async function initApp({
   doc = document,
-  locationSearch = globalThis.location?.search ?? '',
   fetchImpl,
   storage,
 } = {}) {
@@ -326,9 +323,6 @@ export async function initApp({
     });
   }
 
-  const params = new URLSearchParams(locationSearch);
-  const previewMode = params.get('preview');
-
   const load = async (forceRefresh = false) => {
     if (els.refreshReleaseBtn) {
       els.refreshReleaseBtn.classList.add('spinning');
@@ -339,7 +333,6 @@ export async function initApp({
         fetchImpl,
         storage,
         forceRefresh,
-        previewMode,
       });
       renderReleaseState(state, doc);
     } finally {

@@ -1,3 +1,19 @@
+## [3.7.2] — Audit fixes (device testing pending)
+
+### Fixed
+- `.doc` files are saved as `.docx`, and `.ppt` and `.odp` files as `.pptx`. The original stays in My documents. Before, `.doc` could not be saved and the others were written in a format other apps cannot open.
+- A password on a text or RTF document now saves it as `.docx`, which can hold the password.
+- Recovery copies are written before the app goes to the background.
+- The app no longer freezes when Android rebuilds its screen, for example after a language change.
+- Exporting, sharing and printing no longer use up memory.
+- The Close Tab dialog always acts on the tab it was opened for.
+- "New" shortcuts always create a new document.
+- Reading a document no longer reports unsaved work.
+
+### Changed
+- Files opened from another app are shown as copies, and saving a text file warns that formatting is not kept.
+- Library versions are locked in `Cargo.lock`.
+
 ## [3.7.1] — Touch scrolling fix
 
 ### Fixed

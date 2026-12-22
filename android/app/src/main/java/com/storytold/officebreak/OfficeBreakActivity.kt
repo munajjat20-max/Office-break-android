@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.provider.DocumentsContract
 import android.print.PageRange
 import android.print.PrintAttributes
@@ -34,6 +35,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Office Break v3.3.0 — Pure Native Rust Activity (Phase A: SAF, PrintManager, Back Priority, WindowInsets, Clipboard).
@@ -63,7 +65,6 @@ class OfficeBreakActivity : NativeActivity() {
     }
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
-    private var backCallback: OnBackInvokedCallback? = null
 
     @Volatile private var pendingOpenAppHint: Int = -1
     @Volatile private var pendingOpenReqId: Long = 0L
@@ -227,15 +228,14 @@ class OfficeBreakActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            backCallback?.let { cb ->
-                try {
-                    onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
-                } catch (_: Exception) {}
-            }
-        }
         // Let a save that is already being written finish.
         ioExecutor.shutdown()
+        try {
+            ioExecutor.awaitTermination(3, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {}
+        // NativeActivity.onDestroy waits for the native thread, but its event loop never
+        // ends and cannot start twice in one process. Android starts a new process instead.
+        Process.killProcess(Process.myPid())
         super.onDestroy()
     }
 
@@ -266,7 +266,6 @@ class OfficeBreakActivity : NativeActivity() {
                     moveTaskToBack(true)
                 }
             }
-            backCallback = cb
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 cb
@@ -295,7 +294,7 @@ class OfficeBreakActivity : NativeActivity() {
             return
         }
 
-        if (action == Intent.ACTION_VIEW || action == Intent.ACTION_EDIT) {
+        if (action == Intent.ACTION_VIEW) {
             val uri = intent.data ?: return
             // A file path from another app could point at this app's private files.
             if (uri.scheme != ContentResolver.SCHEME_CONTENT) {

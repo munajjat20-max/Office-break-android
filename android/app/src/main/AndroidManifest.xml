@@ -16,7 +16,7 @@
         <!-- 100% native Rust 3-in-1 suite (WordCraft + GridCraft + DeckCraft on wgpu) -->
         <activity
             android:name=".OfficeBreakActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|fontWeightAdjustment|layoutDirection|locale"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTask">
@@ -36,7 +36,6 @@
 
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.EDIT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />

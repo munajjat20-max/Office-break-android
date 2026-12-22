@@ -2,10 +2,11 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 use android_activity::AndroidApp;
-use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue, JValueOwned};
 use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 
@@ -57,6 +58,13 @@ static WAKE: OnceLock<egui::Context> = OnceLock::new();
 /// Name of the folder the user picked for copies; empty when there is none.
 static SAVE_FOLDER: Mutex<String> = Mutex::new(String::new());
 
+/// Work exists that would be lost if Android ended the app now.
+static HAS_UNSAVED: AtomicBool = AtomicBool::new(false);
+static PAUSE_HANDLED: Mutex<bool> = Mutex::new(true);
+static PAUSE_SIGNAL: Condvar = Condvar::new();
+/// Longest time Android's UI thread waits for recovery copies when the app is left.
+const PAUSE_WAIT: Duration = Duration::from_millis(1500);
+
 fn queue() -> &'static Mutex<Vec<NativeBridgeEvent>> {
     EVENT_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
 }
@@ -81,6 +89,18 @@ fn push_event(event: NativeBridgeEvent) {
 
 pub fn set_has_back_target(has_target: bool) {
     HAS_BACK_TARGET.store(has_target, Ordering::Relaxed);
+}
+
+pub fn set_has_unsaved(unsaved: bool) {
+    HAS_UNSAVED.store(unsaved, Ordering::Relaxed);
+}
+
+/// The recovery copies asked for by `AppPaused` are written.
+pub fn pause_handled() {
+    if let Ok(mut handled) = PAUSE_HANDLED.lock() {
+        *handled = true;
+    }
+    PAUSE_SIGNAL.notify_all();
 }
 
 pub fn inset_top_dp() -> i32 {
@@ -165,84 +185,67 @@ pub fn internal_data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/data/local/tmp"))
 }
 
-pub fn launch_open_picker(app_hint: i32, purpose: &str, req_id: u64) {
-    let Some(host) = HOST.get() else { return };
-    let Ok(mut env) = host.vm.attach_current_thread() else { return };
-    let Ok(j_purpose) = env.new_string(purpose) else { return };
-    let purpose_obj = JObject::from(j_purpose);
-    if let Err(err) = env.call_method(
-        host.activity.as_obj(),
-        "launchOpenPicker",
-        "(ILjava/lang/String;J)V",
-        &[
-            JValue::Int(app_hint),
-            JValue::Object(&purpose_obj),
-            JValue::Long(req_id as i64),
-        ],
-    ) {
-        log::error!("launchOpenPicker JNI error: {err}");
+enum Arg<'a> {
+    Int(i32),
+    Long(i64),
+    Bool(bool),
+    Text(&'a str),
+    Bytes(&'a [u8]),
+}
+
+/// Calls a method of the Activity that returns nothing.
+///
+/// This thread stays attached to Java, so Java never frees what is created here
+/// by itself. The local frame does, which matters for copies of whole documents.
+fn call_activity(method: &str, signature: &str, args: &[Arg]) -> Result<(), String> {
+    let host = HOST
+        .get()
+        .ok_or_else(|| "Android bridge not initialized".to_string())?;
+    let mut env = host
+        .vm
+        .attach_current_thread()
+        .map_err(|e| format!("JNI attach failed: {e}"))?;
+    let result = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(match arg {
+                Arg::Int(v) => JValueOwned::Int(*v),
+                Arg::Long(v) => JValueOwned::Long(*v),
+                Arg::Bool(v) => JValueOwned::Bool(u8::from(*v)),
+                Arg::Text(v) => JValueOwned::Object(env.new_string(v)?.into()),
+                Arg::Bytes(v) => JValueOwned::Object(env.byte_array_from_slice(v)?.into()),
+            });
+        }
+        let values: Vec<JValue> = values.iter().map(|v| v.borrow()).collect();
+        env.call_method(host.activity.as_obj(), method, signature, &values)?;
+        Ok(())
+    });
+    result.map_err(|e| {
+        // A Java error left pending would crash the next call.
         let _ = env.exception_clear();
-    }
+        log::error!("{method} JNI error: {e}");
+        format!("{method} JNI error: {e}")
+    })
+}
+
+pub fn launch_open_picker(app_hint: i32, purpose: &str, req_id: u64) {
+    let args = [Arg::Int(app_hint), Arg::Text(purpose), Arg::Long(req_id as i64)];
+    let _ = call_activity("launchOpenPicker", "(ILjava/lang/String;J)V", &args);
 }
 
 pub fn launch_save_picker(suggested_name: &str, bytes: &[u8]) -> Result<(), String> {
-    let host = HOST
-        .get()
-        .ok_or_else(|| "Android SAF bridge not initialized".to_string())?;
-    let mut env = host
-        .vm
-        .attach_current_thread()
-        .map_err(|e| format!("JNI attach failed: {e}"))?;
-    let j_name = env
-        .new_string(suggested_name)
-        .map_err(|e| format!("JNI string failed: {e}"))?;
-    let j_bytes = env
-        .byte_array_from_slice(bytes)
-        .map_err(|e| format!("JNI byte array failed: {e}"))?;
-    let name_obj = JObject::from(j_name);
-    let bytes_obj = JObject::from(j_bytes);
-
-    env.call_method(
-        host.activity.as_obj(),
-        "launchSavePicker",
-        "(Ljava/lang/String;[B)V",
-        &[JValue::Object(&name_obj), JValue::Object(&bytes_obj)],
-    )
-    .map_err(|e| {
-        let _ = env.exception_clear();
-        format!("launchSavePicker JNI error: {e}")
-    })?;
-    Ok(())
+    let args = [Arg::Text(suggested_name), Arg::Bytes(bytes)];
+    call_activity("launchSavePicker", "(Ljava/lang/String;[B)V", &args)
 }
 
 pub fn launch_print_pdf(job_name: &str, pdf_bytes: &[u8]) -> Result<(), String> {
-    let host = HOST
-        .get()
-        .ok_or_else(|| "Android Print bridge not initialized".to_string())?;
-    let mut env = host
-        .vm
-        .attach_current_thread()
-        .map_err(|e| format!("JNI attach failed: {e}"))?;
-    let j_name = env
-        .new_string(job_name)
-        .map_err(|e| format!("JNI string failed: {e}"))?;
-    let j_bytes = env
-        .byte_array_from_slice(pdf_bytes)
-        .map_err(|e| format!("JNI byte array failed: {e}"))?;
-    let name_obj = JObject::from(j_name);
-    let bytes_obj = JObject::from(j_bytes);
+    let args = [Arg::Text(job_name), Arg::Bytes(pdf_bytes)];
+    call_activity("printPdfBytes", "(Ljava/lang/String;[B)V", &args)
+}
 
-    env.call_method(
-        host.activity.as_obj(),
-        "printPdfBytes",
-        "(Ljava/lang/String;[B)V",
-        &[JValue::Object(&name_obj), JValue::Object(&bytes_obj)],
-    )
-    .map_err(|e| {
-        let _ = env.exception_clear();
-        format!("printPdfBytes JNI error: {e}")
-    })?;
-    Ok(())
+pub fn launch_share_file(display_name: &str, mime_type: &str, bytes: &[u8]) -> Result<(), String> {
+    let args = [Arg::Text(display_name), Arg::Text(mime_type), Arg::Bytes(bytes)];
+    call_activity("shareFileBytes", "(Ljava/lang/String;Ljava/lang/String;[B)V", &args)
 }
 
 pub fn clipboard_get() -> String {
@@ -252,45 +255,24 @@ pub fn clipboard_get() -> String {
     let Ok(mut env) = host.vm.attach_current_thread() else {
         return String::new();
     };
-    match env.call_method(host.activity.as_obj(), "getClipboardText", "()Ljava/lang/String;", &[]) {
-        Ok(val) => {
-            if let Ok(obj) = val.l() {
-                if !obj.is_null() {
-                    let jstr = JString::from(obj);
-                    let out = env.get_string(&jstr).ok().map(String::from);
-                    if let Some(s) = out {
-                        return s;
-                    }
-                }
-            }
-            String::new()
-        }
-        Err(_) => {
-            let _ = env.exception_clear();
-            String::new()
-        }
-    }
+    let text = env.with_local_frame(8, |env| -> jni::errors::Result<String> {
+        let value = env.call_method(host.activity.as_obj(), "getClipboardText", "()Ljava/lang/String;", &[])?;
+        let text = JString::from(value.l()?);
+        let text = env.get_string(&text)?.into();
+        Ok(text)
+    });
+    text.unwrap_or_else(|_| {
+        let _ = env.exception_clear();
+        String::new()
+    })
 }
 
 pub fn clipboard_set(text: &str) {
-    let Some(host) = HOST.get() else { return };
-    let Ok(mut env) = host.vm.attach_current_thread() else { return };
-    let Ok(j_text) = env.new_string(text) else { return };
-    let obj = JObject::from(j_text);
-    let _ = env.call_method(
-        host.activity.as_obj(),
-        "setClipboardText",
-        "(Ljava/lang/String;)V",
-        &[JValue::Object(&obj)],
-    );
-    let _ = env.exception_clear();
+    let _ = call_activity("setClipboardText", "(Ljava/lang/String;)V", &[Arg::Text(text)]);
 }
 
 pub fn launch_font_picker() {
-    let Some(host) = HOST.get() else { return };
-    let Ok(mut env) = host.vm.attach_current_thread() else { return };
-    let _ = env.call_method(host.activity.as_obj(), "launchFontPicker", "()V", &[]);
-    let _ = env.exception_clear();
+    let _ = call_activity("launchFontPicker", "()V", &[]);
 }
 
 pub fn user_fonts_dir() -> PathBuf {
@@ -300,80 +282,26 @@ pub fn user_fonts_dir() -> PathBuf {
 }
 
 pub fn open_external_url(url: &str) {
-    let Some(host) = HOST.get() else { return };
-    let Ok(mut env) = host.vm.attach_current_thread() else { return };
-    let Ok(j_url) = env.new_string(url) else { return };
-    let url_obj = JObject::from(j_url);
-    let _ = env.call_method(
-        host.activity.as_obj(),
-        "openExternalUrl",
-        "(Ljava/lang/String;)V",
-        &[JValue::Object(&url_obj)],
-    );
-    let _ = env.exception_clear();
+    let _ = call_activity("openExternalUrl", "(Ljava/lang/String;)V", &[Arg::Text(url)]);
 }
 
 pub fn save_folder_name() -> Option<String> {
     SAVE_FOLDER.lock().ok().map(|name| name.clone()).filter(|name| !name.is_empty())
 }
 
-fn call_activity(method: &str) {
-    let Some(host) = HOST.get() else { return };
-    let Ok(mut env) = host.vm.attach_current_thread() else { return };
-    if let Err(err) = env.call_method(host.activity.as_obj(), method, "()V", &[]) {
-        log::error!("{method} JNI error: {err}");
-        let _ = env.exception_clear();
-    }
-}
-
 pub fn launch_folder_picker() {
-    call_activity("launchFolderPicker");
+    let _ = call_activity("launchFolderPicker", "()V", &[]);
 }
 
 pub fn clear_save_folder() {
-    call_activity("clearSaveFolder");
+    let _ = call_activity("clearSaveFolder", "()V", &[]);
 }
 
 /// Writes `name` into the save folder. An existing file is replaced only with
 /// `overwrite`; the outcome arrives as [`NativeBridgeEvent::FolderSave`].
 pub fn write_to_save_folder(req_id: u64, name: &str, bytes: &[u8], overwrite: bool) -> Result<(), String> {
-    let host = HOST
-        .get()
-        .ok_or_else(|| "Android file bridge not initialized".to_string())?;
-    let mut env = host
-        .vm
-        .attach_current_thread()
-        .map_err(|e| format!("JNI attach failed: {e}"))?;
-    let j_name = env
-        .new_string(name)
-        .map_err(|e| format!("JNI string failed: {e}"))?;
-    let j_bytes = env.byte_array_from_slice(bytes).map_err(|e| {
-        let _ = env.exception_clear();
-        format!("JNI byte array failed: {e}")
-    })?;
-    let name_obj = JObject::from(j_name);
-    let bytes_obj = JObject::from(j_bytes);
-
-    let result = env
-        .call_method(
-            host.activity.as_obj(),
-            "writeToSaveFolder",
-            "(JLjava/lang/String;[BZ)V",
-            &[
-                JValue::Long(req_id as i64),
-                JValue::Object(&name_obj),
-                JValue::Object(&bytes_obj),
-                JValue::Bool(u8::from(overwrite)),
-            ],
-        )
-        .map(|_| ());
-    if result.is_err() {
-        let _ = env.exception_clear();
-    }
-    // This thread stays attached to Java, so free the document copy here.
-    let _ = env.delete_local_ref(name_obj);
-    let _ = env.delete_local_ref(bytes_obj);
-    result.map_err(|e| format!("writeToSaveFolder JNI error: {e}"))
+    let args = [Arg::Long(req_id as i64), Arg::Text(name), Arg::Bytes(bytes), Arg::Bool(overwrite)];
+    call_activity("writeToSaveFolder", "(JLjava/lang/String;[BZ)V", &args)
 }
 
 #[no_mangle]
@@ -545,7 +473,14 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
     _env: JNIEnv<'local>,
     _this: JClass<'local>,
 ) {
+    let Ok(mut handled) = PAUSE_HANDLED.lock() else { return };
+    *handled = false;
     push_event(NativeBridgeEvent::AppPaused);
+    // Once this returns the event loop is paused and draws no more frames, and
+    // the recovery copies are made during a frame.
+    if HAS_UNSAVED.load(Ordering::Relaxed) {
+        let _ = PAUSE_SIGNAL.wait_timeout_while(handled, PAUSE_WAIT, |handled| !*handled);
+    }
 }
 
 #[no_mangle]
@@ -559,42 +494,4 @@ pub extern "system" fn Java_com_storytold_officebreak_OfficeBreakActivity_native
 ) {
     SCREEN_W_DP.store(width_dp.max(0), Ordering::Relaxed);
     SCREEN_H_DP.store(height_dp.max(0), Ordering::Relaxed);
-}
-
-pub fn launch_share_file(display_name: &str, mime_type: &str, bytes: &[u8]) -> Result<(), String> {
-    let host = HOST
-        .get()
-        .ok_or_else(|| "Android Share bridge not initialized".to_string())?;
-    let mut env = host
-        .vm
-        .attach_current_thread()
-        .map_err(|e| format!("JNI attach failed: {e}"))?;
-    let j_name = env
-        .new_string(display_name)
-        .map_err(|e| format!("JNI string failed: {e}"))?;
-    let j_mime = env
-        .new_string(mime_type)
-        .map_err(|e| format!("JNI string failed: {e}"))?;
-    let j_bytes = env
-        .byte_array_from_slice(bytes)
-        .map_err(|e| format!("JNI byte array failed: {e}"))?;
-    let name_obj = JObject::from(j_name);
-    let mime_obj = JObject::from(j_mime);
-    let bytes_obj = JObject::from(j_bytes);
-
-    env.call_method(
-        host.activity.as_obj(),
-        "shareFileBytes",
-        "(Ljava/lang/String;Ljava/lang/String;[B)V",
-        &[
-            JValue::Object(&name_obj),
-            JValue::Object(&mime_obj),
-            JValue::Object(&bytes_obj),
-        ],
-    )
-    .map_err(|e| {
-        let _ = env.exception_clear();
-        format!("shareFileBytes JNI error: {e}")
-    })?;
-    Ok(())
 }

@@ -720,11 +720,37 @@ struct OpenTab {
     clock: SnapshotClock,
     /// Password protection was confirmed in a test save.
     protected: bool,
+    /// The last copy did not reach storage. The editor already counts it as
+    /// saved, so the next snapshot must not rely on the editor's own flag.
+    retry_snapshot: bool,
 }
 
 impl OpenTab {
     fn file_name(&self) -> String {
         storage::ensure_extension(&self.title, self.kind.ext())
+    }
+
+    /// Protected from Home, from the editor's own menu, or opened with a password.
+    fn is_protected(&self) -> bool {
+        self.protected || matches!(&self.engine, TabEngine::Word(w, _, _) if w.session.password.is_some())
+    }
+
+    /// The name to save under; differs from `file_name` when the format must change.
+    fn save_name(&self) -> String {
+        storage::save_name(&self.file_name(), self.kind.ext(), self.is_protected())
+    }
+
+    fn has_changes(&self) -> bool {
+        match &self.engine {
+            TabEngine::Word(w, _, _) => w.session.dirty,
+            TabEngine::Sheet(s, _, _) => s.session.active().is_some_and(|doc| doc.is_dirty()),
+            TabEngine::Slide(d, _, _) => d.session.active().is_some_and(|doc| doc.is_dirty()),
+        }
+    }
+
+    fn mark_unsaved(&mut self) {
+        self.clock.note_edit(Instant::now());
+        self.retry_snapshot = true;
     }
 }
 
@@ -908,7 +934,8 @@ struct OfficeBreakPcSuite {
     unified_fonts: FontDefinitions,
     pending_post_open_export: Option<(Instant, u64, String, ExportDelivery)>,
     show_compact_tools: bool,
-    pending_close_tab_idx: Option<usize>,
+    /// ID of the tab the Close Tab dialog is about.
+    pending_close_tab: Option<u64>,
     /// Tab IDs, most recently shown first.
     recent_tabs: Vec<u64>,
     /// File and shortcut events held until the terms are accepted.
@@ -962,7 +989,7 @@ impl OfficeBreakPcSuite {
             unified_fonts,
             pending_post_open_export: None,
             show_compact_tools: false,
-            pending_close_tab_idx: None,
+            pending_close_tab: None,
             recent_tabs: Vec::new(),
             deferred_events: Vec::new(),
             flush_after_pause: false,
@@ -1186,6 +1213,7 @@ impl OfficeBreakPcSuite {
             engine,
             clock: SnapshotClock::default(),
             protected: false,
+            retry_snapshot: false,
         };
         Self::apply_theme_to_tab(&mut new_tab, dark, ctx);
         self.tabs.push(new_tab);
@@ -1281,18 +1309,25 @@ impl OfficeBreakPcSuite {
                 }
             }
         }
+        let mut copied = false;
         let (doc_id, stored_name) = if bytes.is_empty() {
             (storage::unique_doc_id(), name)
         } else {
             match self.home.import_library_doc(&name, kind, "", &bytes) {
-                Ok(entry) => entry,
+                Ok(entry) => {
+                    copied = true;
+                    entry
+                }
                 Err(err) => {
                     self.notify(format!("Opened \"{name}\" but could not keep a copy: {err}"));
                     (storage::unique_doc_id(), name)
                 }
             }
         };
-        self.open_with_content(kind, doc_id, stored_name, bytes, ctx);
+        let notice = format!("Opened \"{stored_name}\" as a copy in My documents. The original file will not change.");
+        if self.open_with_content(kind, doc_id, stored_name, bytes, ctx).is_some() && copied {
+            self.notify(notice);
+        }
     }
 
     fn close_tab(&mut self, idx: usize) {
@@ -1361,7 +1396,7 @@ impl OfficeBreakPcSuite {
                 self.send_to_tab(idx, command, json!({ "path": path }));
             }
             TabEngine::Slide(_, tx, _) => {
-                let method = if ext == "pptx" { "app.save" } else { "app.export" };
+                let method = if matches!(ext.as_str(), "pptx" | "potx") { "app.save" } else { "app.export" };
                 let (req, _) = DeckControlRequest::new(method, json!({ "path": path }));
                 let _ = tx.send(req);
             }
@@ -1394,13 +1429,8 @@ impl OfficeBreakPcSuite {
         if !self.finish_cell_edit(idx) {
             return;
         }
-        let Some(tab) = self.tabs.get_mut(idx) else { return };
-        // A CSV or ODS entry stays as it is; saving the workbook makes a new XLSX entry.
-        if tab.kind == SuiteKind::EclipseBreak && !tab.file_name().to_ascii_lowercase().ends_with(".xlsx") {
-            tab.title = format!("{}.xlsx", storage::split_name(&tab.title).0);
-            tab.doc_id = storage::unique_doc_id();
-        }
-        let name = tab.file_name();
+        let Some(tab) = self.tabs.get(idx) else { return };
+        let name = tab.save_name();
         let path = working_path(tab.id, &name);
         stage_export(
             path.clone(),
@@ -1421,24 +1451,18 @@ impl OfficeBreakPcSuite {
         if has_pending_library_save(tab.id) {
             return;
         }
-        let name = match &tab.engine {
-            TabEngine::Sheet(sheet, _, _) => {
-                if sheet.session.active().is_some_and(|doc| !doc.is_dirty()) {
-                    tab.clock.mark_clean();
-                    return;
-                }
-                // Only XLSX keeps formulas and every sheet.
-                format!("{}.xlsx", storage::split_name(&tab.title).0)
-            }
-            _ => tab.file_name(),
-        };
+        if !std::mem::take(&mut tab.retry_snapshot) && !tab.has_changes() {
+            tab.clock.mark_clean();
+            return;
+        }
+        let name = tab.save_name();
         let path = working_path(tab.id, &name);
         stage_export(path.clone(), &name, ExportDelivery::Recovery, tab.id, true);
         let written = self.send_write(idx, &path.to_string_lossy());
-        let clock = &mut self.tabs[idx].clock;
-        clock.mark_clean();
+        let tab = &mut self.tabs[idx];
+        tab.clock.mark_clean();
         if !written {
-            clock.note_edit(Instant::now());
+            tab.mark_unsaved();
         }
     }
 
@@ -1466,7 +1490,7 @@ impl OfficeBreakPcSuite {
             let Some(idx) = self.tab_index(*tab_id) else { continue };
             let written = fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
             if written && !q.iter().any(|item| item.path == *path) {
-                let tab_name = self.tabs[idx].file_name();
+                let tab_name = self.tabs[idx].save_name();
                 let saved_name = path.file_name().and_then(|n| n.to_str()).unwrap_or(&tab_name);
                 let extension = |name: &str| storage::split_name(name).1.map(|e| e.to_ascii_lowercase());
                 // Another format must not replace the tab's library copy.
@@ -1506,7 +1530,7 @@ impl OfficeBreakPcSuite {
     fn export_failed(&mut self, item: StagedExport) {
         if let Some(idx) = self.tab_index(item.tab_id) {
             if matches!(item.delivery, ExportDelivery::SaveToLibrary { .. } | ExportDelivery::Recovery) {
-                self.tabs[idx].clock.note_edit(Instant::now());
+                self.tabs[idx].mark_unsaved();
             }
         }
         let name = item.display_name;
@@ -1530,24 +1554,40 @@ impl OfficeBreakPcSuite {
             ExportDelivery::SaveToLibrary { tag, close_after } => {
                 let Some(idx) = idx else { return };
                 let tab = &self.tabs[idx];
-                let (doc_id, title, kind, protected) =
-                    (tab.doc_id.clone(), tab.file_name(), tab.kind, tab.protected);
+                let (old_id, old_name, kind, protected) =
+                    (tab.doc_id.clone(), tab.file_name(), tab.kind, tab.is_protected());
+                // A change of format makes a new entry, so the original file stays as it was.
+                let converted = storage::split_name(&name).1 != storage::split_name(&old_name).1;
+                let (doc_id, title) = if converted {
+                    (storage::unique_doc_id(), name)
+                } else {
+                    (old_id.clone(), old_name.clone())
+                };
+                let note = match (converted, protected) {
+                    (true, true) => format!(" The original \"{old_name}\", if listed there, still has NO password."),
+                    (true, false) => format!(" The original \"{old_name}\" was not changed."),
+                    _ if storage::loses_formatting(&title) => {
+                        " Text files do not keep pictures and most formatting. Export as .docx to keep them.".into()
+                    }
+                    _ => String::new(),
+                };
                 match self.home.save_library_doc(&doc_id, &title, kind, &tag, &bytes) {
                     Ok(stored) => {
-                        self.home.remove_recovery(&doc_id);
+                        self.home.remove_recovery(&old_id);
+                        self.tabs[idx].doc_id = doc_id.clone();
                         self.tabs[idx].title = stored.clone();
                         if protected && is_docx && !storage::is_ole_compound(&bytes) {
                             self.notify(format!("Saved \"{stored}\", but this copy is NOT password protected."));
                         } else {
-                            self.notify(format!("Saved \"{stored}\" to My documents."));
+                            self.notify(format!("Saved \"{stored}\" to My documents.{note}"));
                             if close_after && !self.tabs[idx].clock.is_dirty() {
                                 self.close_tab(idx);
                             }
-                            self.folder_copies.start(&mut self.home, &doc_id, &stored, bytes);
+                            self.folder_copies.start(&mut self.home, &doc_id, &stored, bytes, note);
                         }
                     }
                     Err(err) => {
-                        self.tabs[idx].clock.note_edit(Instant::now());
+                        self.tabs[idx].mark_unsaved();
                         self.notify(format!("\"{title}\" was NOT saved: {err}. The tab is still open."));
                     }
                 }
@@ -1555,10 +1595,10 @@ impl OfficeBreakPcSuite {
             ExportDelivery::Recovery => {
                 let Some(idx) = idx else { return };
                 let tab = &self.tabs[idx];
-                if tab.protected && is_docx && !storage::is_ole_compound(&bytes) {
+                if tab.is_protected() && is_docx && !storage::is_ole_compound(&bytes) {
                     self.notify("Recovery copy skipped: it would not have been password protected.");
                 } else if !self.home.write_recovery_snapshot(tab.kind, &tab.doc_id, &name, &bytes) {
-                    self.tabs[idx].clock.note_edit(Instant::now());
+                    self.tabs[idx].mark_unsaved();
                     self.notify(format!("Could not write a recovery copy of \"{name}\". Check free storage."));
                 }
             }
@@ -1588,7 +1628,7 @@ impl OfficeBreakPcSuite {
                     self.tabs[idx].protected = true;
                     self.home.remove_recovery(&self.tabs[idx].doc_id);
                     self.notify(format!(
-                        "Password protection confirmed for \"{}\". Save it to My documents to replace the unprotected copy.",
+                        "Password protection confirmed for \"{}\". Save it to My documents now: until then, the stored copy has no password.",
                         self.tabs[idx].title
                     ));
                 } else {
@@ -1625,8 +1665,8 @@ impl OfficeBreakPcSuite {
             return;
         }
         // Priority: (1) modals -> (2) compact tools / drawer -> (3) context mini-bar -> (4) Draw Mode -> (5) Editor -> Home
-        if self.pending_close_tab_idx.is_some() {
-            self.pending_close_tab_idx = None;
+        if self.pending_close_tab.is_some() {
+            self.pending_close_tab = None;
             return;
         }
         if self.home.close_top_modal() {
@@ -1707,12 +1747,8 @@ impl OfficeBreakPcSuite {
                         APP_SLIDE_BREAK => SuiteKind::SlideBreak,
                         _ => SuiteKind::DocBreak,
                     };
-                    if let Some(idx) = self.target_tab(kind) {
-                        self.show_tab(idx);
-                    } else {
-                        let title = format!("Document.{}", kind.ext());
-                        self.create_document(kind, &title, "blank", false, ctx);
-                    }
+                    let title = format!("Document.{}", kind.ext());
+                    self.create_document(kind, &title, "blank", false, ctx);
                 }
                 NativeBridgeEvent::FileOpened {
                     app_hint,
@@ -1899,7 +1935,8 @@ impl OfficeBreakPcSuite {
             }
             HomeAction::ShareNativeDoc { doc, bytes } => {
                 if let Some(idx) = self.tab_index_for_doc(&doc.id) {
-                    self.request_export(idx, &doc.name, ExportDelivery::SaveToDevice);
+                    let name = self.tabs[idx].save_name();
+                    self.request_export(idx, &name, ExportDelivery::SaveToDevice);
                     self.notify(format!("Saving \"{}\" via Android Files…", doc.name));
                 } else if bytes.is_empty() {
                     self.notify(format!("\"{}\" has no saved content yet.", doc.name));
@@ -1908,13 +1945,13 @@ impl OfficeBreakPcSuite {
                 }
             }
             HomeAction::SendToApp { doc, bytes } => {
-                let mime = mime_for_name(&doc.name);
                 if let Some(idx) = self.tab_index_for_doc(&doc.id) {
-                    self.request_export(idx, &doc.name, ExportDelivery::ShareSheet(mime.into()));
+                    let name = self.tabs[idx].save_name();
+                    self.request_export(idx, &name, ExportDelivery::ShareSheet(mime_for_name(&name).into()));
                     self.notify(format!("Preparing \"{}\"…", doc.name));
                 } else if bytes.is_empty() {
                     self.notify(format!("\"{}\" has no saved content yet.", doc.name));
-                } else if let Err(err) = android_saf_bridge::launch_share_file(&doc.name, mime, &bytes) {
+                } else if let Err(err) = android_saf_bridge::launch_share_file(&doc.name, mime_for_name(&doc.name), &bytes) {
                     self.notify(format!("Sharing failed: {err}"));
                 }
             }
@@ -1939,7 +1976,7 @@ impl OfficeBreakPcSuite {
             }
             HomeAction::SaveActiveToDevice(kind) => {
                 if let Some(idx) = self.require_target(kind) {
-                    let name = self.tabs[idx].file_name();
+                    let name = self.tabs[idx].save_name();
                     self.request_export(idx, &name, ExportDelivery::SaveToDevice);
                 }
             }
@@ -1972,7 +2009,7 @@ impl OfficeBreakPcSuite {
                             "category": category,
                         }),
                     );
-                    self.tabs[idx].clock.note_edit(Instant::now());
+                    self.tabs[idx].mark_unsaved();
                     let name = self.tabs[idx].title.clone();
                     self.notify(format!("Sent the properties to \"{name}\". Save it to keep them."));
                 }
@@ -2001,7 +2038,7 @@ impl OfficeBreakPcSuite {
         }
         if kb_close && !self.show_home {
             if let Some(idx) = self.active_tab_idx {
-                self.pending_close_tab_idx = Some(idx);
+                self.pending_close_tab = self.tabs.get(idx).map(|t| t.id);
             }
         }
         if (kb_next_tab || kb_prev_tab) && self.tabs.len() > 1 {
@@ -2062,7 +2099,7 @@ impl OfficeBreakPcSuite {
     fn show_keyboard_for_cells(&mut self, ctx: &egui::Context) {
         // Waits until the editor has finished closing the previous cell, which hides the keyboard.
         const SETTLE: Duration = Duration::from_millis(150);
-        if self.touch_keyboard_locked || self.draw_mode_active || self.pending_close_tab_idx.is_some() {
+        if self.touch_keyboard_locked || self.draw_mode_active || self.pending_close_tab.is_some() {
             self.cell_keyboard_due = None;
             return;
         }
@@ -2215,7 +2252,7 @@ impl eframe::App for OfficeBreakPcSuite {
         }
 
         // Keep Android Back priority flag synchronized without blocking UI thread
-        let can_consume_back = self.pending_close_tab_idx.is_some()
+        let can_consume_back = self.pending_close_tab.is_some()
             || self.folder_panel_open()
             || self.home.has_open_modal()
             || self.show_compact_tools
@@ -2235,7 +2272,11 @@ impl eframe::App for OfficeBreakPcSuite {
         if std::mem::take(&mut self.flush_after_pause) {
             // The app may not get another frame, so collect what the editors just wrote.
             self.drain_staged_exports(true);
+            android_saf_bridge::pause_handled();
         }
+        let unsaved = has_pending_exports()
+            || (self.home.options.autosave_projects && self.tabs.iter().any(|t| t.clock.is_dirty()));
+        android_saf_bridge::set_has_unsaved(unsaved);
         if let Some((due, tab_id, name, delivery)) = self.pending_post_open_export.take() {
             if Instant::now() < due {
                 self.pending_post_open_export = Some((due, tab_id, name, delivery));
@@ -2585,7 +2626,7 @@ impl eframe::App for OfficeBreakPcSuite {
                     }
                 }
                 if let Some(ci) = close_idx {
-                    self.pending_close_tab_idx = Some(ci);
+                    self.pending_close_tab = self.tabs.get(ci).map(|t| t.id);
                 }
             });
         let top_bar_bottom = top_resp.response.rect.bottom();
@@ -2698,15 +2739,15 @@ impl eframe::App for OfficeBreakPcSuite {
             }
             self.show_keyboard_for_cells(ui.ctx());
             // The mini bar would cover the Close Tab dialog.
-            if self.pending_close_tab_idx.is_some() {
+            if self.pending_close_tab.is_some() {
                 self.context_menu_pos = None;
             }
             self.render_context_mini_bar(ui.ctx());
             self.render_editor_notice(ui.ctx(), bottom_pad);
         }
         // Unsaved-changes Close Tab confirmation modal (Molten Silica Foreground)
-        if let Some(target_idx) = self.pending_close_tab_idx {
-            if target_idx < self.tabs.len() {
+        if let Some(tab_id) = self.pending_close_tab {
+            if let Some(target_idx) = self.tab_index(tab_id) {
                 let tab_title = self.tabs[target_idx].title.clone();
                 let max_w = (ui.ctx().content_rect().width() - 24.0).clamp(260.0, 380.0);
                 let mut do_save_close = false;
@@ -2772,16 +2813,16 @@ impl eframe::App for OfficeBreakPcSuite {
                     // The tab closes only once the file is confirmed on disk.
                     let tag = self.home.tag_filter.clone().unwrap_or_default();
                     self.request_library_save(target_idx, true, tag);
-                    self.pending_close_tab_idx = None;
+                    self.pending_close_tab = None;
                     ui.ctx().request_repaint();
                 } else if do_discard_close {
                     self.discard_tab(target_idx);
-                    self.pending_close_tab_idx = None;
+                    self.pending_close_tab = None;
                 } else if do_cancel {
-                    self.pending_close_tab_idx = None;
+                    self.pending_close_tab = None;
                 }
             } else {
-                self.pending_close_tab_idx = None;
+                self.pending_close_tab = None;
             }
         }
 

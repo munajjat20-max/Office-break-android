@@ -320,16 +320,6 @@ code {
   background: var(--status-err);
 }
 
-.preview-pill {
-  padding: 0.3rem 0.65rem;
-  border-radius: 999px;
-  font-size: 0.74rem;
-  font-family: var(--font-mono);
-  background: rgba(168, 85, 247, 0.18);
-  border: 1px solid rgba(168, 85, 247, 0.45);
-  color: #e9d5ff;
-}
-
 .hero-title {
   margin: 0;
   font-size: clamp(2.15rem, 6vw, 3.55rem);

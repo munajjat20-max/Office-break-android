@@ -62,7 +62,7 @@ If the repository has no published release tag yet (`404`), a release has no `.a
 
 ---
 
-## Local Testing & Preview Verification
+## Local Testing
 
 Because the site uses ES modules (`<script type="module">`), serve `docs/` over HTTP rather than opening `file://` directly:
 
@@ -70,8 +70,4 @@ Because the site uses ES modules (`<script type="module">`), serve `docs/` over 
 npx --yes serve docs -l 4173
 ```
 
-Then open `http://localhost:4173` in your browser. You can also inspect simulated states with query parameters:
-- **Live GitHub API (default):** `http://localhost:4173/`
-- **Simulated Release State:** `http://localhost:4173/?preview=release`
-- **Simulated No-Release Fallback:** `http://localhost:4173/?preview=no-releases`
-- **Simulated Rate-Limit Fallback:** `http://localhost:4173/?preview=rate-limited`
+Then open `http://localhost:4173` in your browser.

@@ -130,104 +130,12 @@ function createFallbackState(reason, message) {
   };
 }
 
-export function getPreviewFixture(mode) {
-  if (mode === 'no-releases') {
-    return {
-      ...createFallbackState(
-        'no-releases',
-        'No formal release tag is published yet. Download directly from GitHub Releases or CI Artifacts.'
-      ),
-      isPreview: true,
-    };
-  }
-
-  if (mode === 'rate-limited') {
-    return {
-      ...createFallbackState(
-        'rate-limited',
-        'GitHub API rate limit reached for this network. Use the direct GitHub Releases or Actions links below.'
-      ),
-      isPreview: true,
-    };
-  }
-
-  if (mode === 'release') {
-    const latest = normalizeRelease({
-      id: 180100,
-      tag_name: 'v0.18.1',
-      name: 'Office Break v0.18.1',
-      published_at: '2026-11-28T10:15:00Z',
-      html_url: `${GITHUB_RELEASES_URL}/tag/v0.18.1`,
-      prerelease: false,
-      body: [
-        '### Highlights',
-        '- Improved **wgpu** swapchain stability on Mali and Adreno GPUs.',
-        '- Added faster `.xlsx` formula recalculation in **Eclipse Break (GridCraft)**.',
-        '- Bundled 55 offline fonts with crisp subpixel glyph caching.',
-        '',
-        '### Verification',
-        '- Zero `INTERNET` permission in `AndroidManifest.xml`.',
-        '- Built for `arm64-v8a` (`libofficebreak_native.so`).',
-      ].join('\n'),
-      assets: [
-        {
-          name: 'office-break-v0.18.1-arm64-v8a.apk',
-          browser_download_url: `${GITHUB_RELEASES_URL}/download/v0.18.1/office-break-v0.18.1-arm64-v8a.apk`,
-          size: 24_851_251,
-          download_count: 1428,
-        },
-      ],
-    });
-
-    const older = normalizeRelease({
-      id: 180000,
-      tag_name: 'v0.18.0',
-      name: 'Office Break v0.18.0',
-      published_at: '2026-11-12T16:40:00Z',
-      html_url: `${GITHUB_RELEASES_URL}/tag/v0.18.0`,
-      prerelease: false,
-      body: [
-        '- Introduced **Slide Break (DeckCraft)** presenter view.',
-        '- Added optional automatic backup folder copy on save.',
-      ].join('\n'),
-      assets: [
-        {
-          name: 'office-break-v0.18.0-arm64-v8a.apk',
-          browser_download_url: `${GITHUB_RELEASES_URL}/download/v0.18.0/office-break-v0.18.0-arm64-v8a.apk`,
-          size: 24_117_248,
-          download_count: 912,
-        },
-      ],
-    });
-
-    return {
-      status: 'ok',
-      statusMessage: 'Latest APK ready (Preview Simulation)',
-      latest,
-      releases: [latest, older],
-      fallbackReleasesUrl: GITHUB_RELEASES_URL,
-      fallbackActionsUrl: GITHUB_ACTIONS_URL,
-      fromCache: false,
-      cachedAt: Date.now(),
-      isPreview: true,
-    };
-  }
-
-  return null;
-}
-
 export async function fetchReleaseData({
   fetchImpl = globalThis.fetch?.bind(globalThis),
   storage = globalThis.sessionStorage,
   forceRefresh = false,
   now = Date.now(),
-  previewMode = null,
 } = {}) {
-  const preview = previewMode ? getPreviewFixture(previewMode) : null;
-  if (preview) {
-    return preview;
-  }
-
   if (!forceRefresh) {
     const cached = readCache(storage, now);
     if (cached) {

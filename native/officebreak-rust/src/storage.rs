@@ -77,6 +77,31 @@ pub fn ensure_extension(name: &str, default_ext: &str) -> String {
     }
 }
 
+/// The name a document is saved under: its own, or one ending in `native_ext`
+/// (docx, xlsx or pptx) when the engine cannot write the format it was opened
+/// from, or that format cannot hold the document's password.
+pub fn save_name(name: &str, native_ext: &str, protected: bool) -> String {
+    let (stem, ext) = split_name(name);
+    let kept: &[&str] = match native_ext {
+        "xlsx" => &["xlsx"],
+        "pptx" => &["pptx", "potx"],
+        _ if protected => &["docx", "odt", "ott"],
+        _ => &["docx", "odt", "ott", "fodt", "rtf", "xml", "html", "htm", "md", "tex", "txt"],
+    };
+    if ext.is_some_and(|e| kept.iter().any(|k| k.eq_ignore_ascii_case(e))) {
+        name.to_string()
+    } else {
+        format!("{stem}.{native_ext}")
+    }
+}
+
+/// True for text formats, which cannot hold everything a document can contain.
+pub fn loses_formatting(name: &str) -> bool {
+    split_name(name)
+        .1
+        .is_some_and(|e| ["html", "htm", "md", "tex", "txt"].iter().any(|k| k.eq_ignore_ascii_case(e)))
+}
+
 fn truncate_to_boundary(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {
         return s;
@@ -385,6 +410,46 @@ mod tests {
         assert_eq!(ensure_extension("Plan v1.2", "pptx"), "Plan v1.2.pptx");
         assert_eq!(ensure_extension("data.CSV", "xlsx"), "data.CSV");
         assert_eq!(ensure_extension("end.", "docx"), "end.docx");
+    }
+
+    #[test]
+    fn every_import_type_is_saved_in_a_format_the_engine_writes() {
+        // (native, extension opened, saved as, saved as with a password)
+        let cases = [
+            ("docx", "docx", "docx", "docx"),
+            ("docx", "odt", "odt", "odt"),
+            ("docx", "ott", "ott", "ott"),
+            ("docx", "doc", "docx", "docx"),
+            ("docx", "fodt", "fodt", "docx"),
+            ("docx", "rtf", "rtf", "docx"),
+            ("docx", "xml", "xml", "docx"),
+            ("docx", "html", "html", "docx"),
+            ("docx", "htm", "htm", "docx"),
+            ("docx", "md", "md", "docx"),
+            ("docx", "tex", "tex", "docx"),
+            ("docx", "txt", "txt", "docx"),
+            ("xlsx", "xlsx", "xlsx", "xlsx"),
+            ("xlsx", "xlsm", "xlsx", "xlsx"),
+            ("xlsx", "xls", "xlsx", "xlsx"),
+            ("xlsx", "ods", "xlsx", "xlsx"),
+            ("xlsx", "csv", "xlsx", "xlsx"),
+            ("xlsx", "tsv", "xlsx", "xlsx"),
+            ("pptx", "pptx", "pptx", "pptx"),
+            ("pptx", "potx", "potx", "potx"),
+            ("pptx", "ppt", "pptx", "pptx"),
+            ("pptx", "odp", "pptx", "pptx"),
+        ];
+        for ext in DOCUMENT_EXTENSIONS {
+            assert!(cases.iter().any(|c| c.1 == *ext), "no rule tested for .{ext}");
+        }
+        for (native, ext, plain, protected) in cases {
+            let name = format!("Plan v1.2.{ext}");
+            assert_eq!(save_name(&name, native, false), format!("Plan v1.2.{plain}"));
+            assert_eq!(save_name(&name, native, true), format!("Plan v1.2.{protected}"));
+        }
+        assert_eq!(save_name("OLD.DOC", "docx", false), "OLD.docx");
+        assert_eq!(save_name("Keep.DOCX", "docx", true), "Keep.DOCX");
+        assert!(loses_formatting("a.TXT") && !loses_formatting("a.docx") && !loses_formatting("a.rtf"));
     }
 
     #[test]

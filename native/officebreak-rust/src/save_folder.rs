@@ -27,6 +27,8 @@ struct FolderCopy {
     doc_id: String,
     name: String,
     bytes: Vec<u8>,
+    /// Anything else the user must know about this save, added to the result message.
+    note: String,
     stage: Stage,
 }
 
@@ -55,7 +57,7 @@ fn not_copied(name: &str, reason: &str) -> String {
 
 impl FolderCopies {
     /// Copies a document just saved to My documents into the chosen folder, if there is one.
-    pub fn start(&mut self, home: &mut UnifiedHomeState, doc_id: &str, library_name: &str, bytes: Vec<u8>) {
+    pub fn start(&mut self, home: &mut UnifiedHomeState, doc_id: &str, library_name: &str, bytes: Vec<u8>, note: String) {
         if android_saf_bridge::save_folder_name().is_none() {
             return;
         }
@@ -69,6 +71,7 @@ impl FolderCopies {
             doc_id: doc_id.to_string(),
             name,
             bytes,
+            note,
             stage: Stage::Writing,
         });
         self.send(self.copies.len() - 1, false, home);
@@ -79,7 +82,7 @@ impl FolderCopies {
         copy.stage = Stage::Writing;
         if let Err(err) = android_saf_bridge::write_to_save_folder(copy.req_id, &copy.name, &copy.bytes, overwrite) {
             let copy = self.copies.remove(index);
-            home.status_banner = Some(not_copied(&copy.name, &format!("{err}.")));
+            home.status_banner = Some(not_copied(&copy.name, &format!("{err}.")) + &copy.note);
         }
     }
 
@@ -91,11 +94,11 @@ impl FolderCopies {
             SAVED => {
                 let copy = self.copies.remove(index);
                 home.set_folder_file_name(&copy.doc_id, detail);
-                home.status_banner = Some(format!("Saved \"{detail}\" to My documents and {}.", folder_label()));
+                home.status_banner = Some(format!("Saved \"{detail}\" to My documents and {}.{}", folder_label(), copy.note));
             }
             _ => {
                 let copy = self.copies.remove(index);
-                home.status_banner = Some(not_copied(&copy.name, detail));
+                home.status_banner = Some(not_copied(&copy.name, detail) + &copy.note);
             }
         }
     }
@@ -123,7 +126,7 @@ impl FolderCopies {
     fn cancel(&mut self, home: &mut UnifiedHomeState) {
         if let Some(index) = self.waiting() {
             let copy = self.copies.remove(index);
-            home.status_banner = Some(not_copied(&copy.name, "you cancelled."));
+            home.status_banner = Some(not_copied(&copy.name, "you cancelled.") + &copy.note);
         }
     }
 
