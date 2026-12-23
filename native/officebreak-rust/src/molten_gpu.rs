@@ -3,18 +3,28 @@
 //! Native `wgpu 30` WGSL Optical Glass Pipeline for Molten Silica Phase 2 (v3.6.0).
 //!
 //! Uses `eframe::egui_wgpu::CallbackTrait` with ONE persistent `wgpu::RenderPipeline` and ONE
-//! reused 96-byte uniform buffer (zero per-frame GPU texture/pipeline allocation).
+//! reused uniform buffer holding a slot per glass surface (zero per-frame GPU allocation).
+
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu;
 use egui::{PaintCallbackInfo, Rect, Ui};
 
-use crate::molten_silica::{GlassMotion, SilicaMaterial, SilicaTier};
+use crate::molten_silica::{glass_phase, GlassMotion, SilicaMaterial, SilicaTier};
+
+const UNIFORM_BYTES: u64 = 96;
+/// 256 is the largest `min_uniform_buffer_offset_alignment` a device may ask for.
+const SLOT_STRIDE: u32 = 256;
+/// shortcut: surfaces past this many visible at once are not drawn, raise it if a screen needs more.
+const MAX_SURFACES: u32 = 256;
 
 struct MoltenGpuPipeline {
     pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// Slots handed out so far while preparing the current frame.
+    used_slots: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +46,7 @@ impl MoltenUniforms {
 
 struct MoltenGlassCallback {
     uniforms: MoltenUniforms,
+    slot: AtomicU32,
 }
 
 impl CallbackTrait for MoltenGlassCallback {
@@ -43,26 +54,57 @@ impl CallbackTrait for MoltenGlassCallback {
         &self,
         _device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _screen_descriptor: &ScreenDescriptor,
+        screen_descriptor: &ScreenDescriptor,
         _egui_encoder: &mut wgpu::CommandEncoder,
         callback_resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if let Some(res) = callback_resources.get::<MoltenGpuPipeline>() {
-            let bytes = self.uniforms.to_bytes();
-            queue.write_buffer(&res.uniform_buffer, 0, &bytes);
+        if let Some(res) = callback_resources.get_mut::<MoltenGpuPipeline>() {
+            let slot = res.used_slots;
+            self.slot.store(slot, Ordering::Relaxed);
+            if slot < MAX_SURFACES {
+                res.used_slots += 1;
+                let offset = u64::from(slot * SLOT_STRIDE);
+                // Whole window in points, matching the viewport set in `paint`.
+                let mut uniforms = self.uniforms;
+                let ppp = screen_descriptor.pixels_per_point;
+                uniforms.data[4] = screen_descriptor.size_in_pixels[0] as f32 / ppp;
+                uniforms.data[5] = screen_descriptor.size_in_pixels[1] as f32 / ppp;
+                queue.write_buffer(&res.uniform_buffer, offset, &uniforms.to_bytes());
+            }
+        }
+        Vec::new()
+    }
+
+    fn finish_prepare(
+        &self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _egui_encoder: &mut wgpu::CommandEncoder,
+        callback_resources: &mut CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        // Runs after every surface has its slot, so the next frame starts from zero.
+        if let Some(res) = callback_resources.get_mut::<MoltenGpuPipeline>() {
+            res.used_slots = 0;
         }
         Vec::new()
     }
 
     fn paint(
         &self,
-        _info: PaintCallbackInfo,
+        info: PaintCallbackInfo,
         render_pass: &mut wgpu::RenderPass<'static>,
         callback_resources: &CallbackResources,
     ) {
+        let slot = self.slot.load(Ordering::Relaxed);
+        if slot >= MAX_SURFACES {
+            return;
+        }
         if let Some(res) = callback_resources.get::<MoltenGpuPipeline>() {
+            // egui clamps the default viewport to the screen, which would squash a half-scrolled card.
+            let [w, h] = info.screen_size_px;
+            render_pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
             render_pass.set_pipeline(&res.pipeline);
-            render_pass.set_bind_group(0, &res.bind_group, &[]);
+            render_pass.set_bind_group(0, &res.bind_group, &[slot * SLOT_STRIDE]);
             render_pass.draw(0..6, 0..1);
         }
     }
@@ -83,7 +125,7 @@ pub fn init_molten_gpu(cc: &eframe::CreationContext<'_>) {
 
     let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("molten_silica_uniforms"),
-        size: 96,
+        size: u64::from(SLOT_STRIDE * MAX_SURFACES),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -95,8 +137,8 @@ pub fn init_molten_gpu(cc: &eframe::CreationContext<'_>) {
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
+                has_dynamic_offset: true,
+                min_binding_size: wgpu::BufferSize::new(UNIFORM_BYTES),
             },
             count: None,
         }],
@@ -107,7 +149,11 @@ pub fn init_molten_gpu(cc: &eframe::CreationContext<'_>) {
         layout: &bind_group_layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 0,
-            resource: uniform_buffer.as_entire_binding(),
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &uniform_buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(UNIFORM_BYTES),
+            }),
         }],
     });
 
@@ -163,27 +209,28 @@ pub fn init_molten_gpu(cc: &eframe::CreationContext<'_>) {
             pipeline,
             uniform_buffer,
             bind_group,
+            used_slots: 0,
         });
 }
 
-/// Emits a `wgpu 30` optical glass shader pass behind a floating surface (`Frost` / `Lens` tiers).
-pub fn paint_molten_gpu_surface(
+/// Builds the glass shader pass for one surface (`Frost` / `Lens` tiers only).
+pub fn molten_gpu_surface(
     ui: &Ui,
     rect: Rect,
     mat: SilicaMaterial,
     motion: GlassMotion,
     tier: SilicaTier,
     reduce_motion: bool,
-) {
-    if !matches!(tier, SilicaTier::Frost | SilicaTier::Lens) {
-        return;
+) -> Option<egui::PaintCallback> {
+    if !tier.is_gpu() || rect.width() < 8.0 || rect.height() < 8.0 || motion.opacity <= 0.02 {
+        return None;
     }
-    if rect.width() < 20.0 || rect.height() < 20.0 || motion.opacity <= 0.02 {
-        return;
+    if !ui.clip_rect().intersects(rect) {
+        return None;
     }
 
-    let screen = ui.ctx().content_rect();
-    let t = ui.ctx().input(|i| i.time) as f32;
+    // Same clock as the backdrop, so the light seen through the glass matches the light behind it.
+    let t = if reduce_motion { 0.0 } else { glass_phase() };
     let pointer = ui.ctx().input(|i| i.pointer.latest_pos());
     let (px, py) = pointer.map(|p| (p.x, p.y)).unwrap_or((-1.0, -1.0));
 
@@ -210,8 +257,8 @@ pub fn paint_molten_gpu_surface(
             rect.width(),
             rect.height(),
             // screen_time_rad
-            screen.width().max(1.0),
-            screen.height().max(1.0),
+            1.0, // screen size, filled in by `prepare`
+            1.0,
             t,
             mat.corner_radius as f32,
             // optics
@@ -233,13 +280,12 @@ pub fn paint_molten_gpu_surface(
             lx,
             ly,
             if reduce_motion { 1.0 } else { 0.0 },
-            0.0,
+            mat.min_alpha,
         ],
     };
 
-    let cb = egui_wgpu::Callback::new_paint_callback(
+    Some(egui_wgpu::Callback::new_paint_callback(
         rect,
-        MoltenGlassCallback { uniforms },
-    );
-    ui.painter().add(cb);
+        MoltenGlassCallback { uniforms, slot: AtomicU32::new(MAX_SURFACES) },
+    ))
 }

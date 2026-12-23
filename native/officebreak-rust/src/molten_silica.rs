@@ -35,6 +35,11 @@ impl SilicaTier {
         matches!(self, Self::Solid)
     }
 
+    /// Tiers whose surfaces are drawn by the glass shader.
+    pub fn is_gpu(self) -> bool {
+        matches!(self, Self::Frost | Self::Lens)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Solid => "Solid",
@@ -54,6 +59,8 @@ pub struct SilicaMaterial {
     pub edge_strength: f32,
     pub highlight_strength: f32,
     pub opacity: f32,
+    /// Lowest alpha of the body. Dialogs use 1.0, so page text never shows through them.
+    pub min_alpha: f32,
     pub corner_radius: u8,
 }
 
@@ -67,6 +74,7 @@ impl SilicaMaterial {
                 edge_strength: 0.12,
                 highlight_strength: 0.0,
                 opacity: 1.0,
+                min_alpha: 1.0,
                 corner_radius: 16,
             },
             SilicaTier::Clear => Self {
@@ -76,24 +84,27 @@ impl SilicaMaterial {
                 edge_strength: 0.24,
                 highlight_strength: 0.16,
                 opacity: 1.0,
+                min_alpha: 1.0,
                 corner_radius: 16,
             },
             SilicaTier::Frost => Self {
-                tint: [16.0 / 255.0, 26.0 / 255.0, 50.0 / 255.0, 0.68],
+                tint: [16.0 / 255.0, 26.0 / 255.0, 50.0 / 255.0, 0.70],
                 blur_radius: 12.0,
                 refraction: 1.5,
                 edge_strength: 0.30,
                 highlight_strength: 0.20,
                 opacity: 1.0,
+                min_alpha: 1.0,
                 corner_radius: 16,
             },
             SilicaTier::Lens => Self {
-                tint: [18.0 / 255.0, 30.0 / 255.0, 58.0 / 255.0, 0.64],
+                tint: [18.0 / 255.0, 30.0 / 255.0, 58.0 / 255.0, 0.66],
                 blur_radius: 14.0,
                 refraction: 3.0,
                 edge_strength: 0.36,
                 highlight_strength: 0.25,
                 opacity: 1.0,
+                min_alpha: 1.0,
                 corner_radius: 16,
             },
         }
@@ -108,15 +119,27 @@ impl SilicaMaterial {
                 edge_strength: 0.10,
                 highlight_strength: 0.0,
                 opacity: 1.0,
+                min_alpha: 0.0,
                 corner_radius: 12,
             },
-            _ => Self {
+            SilicaTier::Clear => Self {
                 tint: [24.0 / 255.0, 38.0 / 255.0, 70.0 / 255.0, 0.60],
-                blur_radius: 8.0,
-                refraction: 1.5,
+                blur_radius: 0.0,
+                refraction: 0.0,
                 edge_strength: 0.22,
                 highlight_strength: 0.14,
                 opacity: 1.0,
+                min_alpha: 0.0,
+                corner_radius: 12,
+            },
+            _ => Self {
+                tint: [30.0 / 255.0, 44.0 / 255.0, 76.0 / 255.0, 0.55],
+                blur_radius: 8.0,
+                refraction: if tier == SilicaTier::Lens { 3.0 } else { 1.5 },
+                edge_strength: if tier == SilicaTier::Lens { 0.44 } else { 0.34 },
+                highlight_strength: if tier == SilicaTier::Lens { 0.30 } else { 0.22 },
+                opacity: 1.0,
+                min_alpha: 0.0,
                 corner_radius: 12,
             },
         }
@@ -133,6 +156,219 @@ impl SilicaMaterial {
     pub fn border_color(self, edge_light: f32) -> Color32 {
         let a = ((self.edge_strength * edge_light.clamp(0.2, 1.2) * 255.0).min(130.0)) as u8;
         Color32::from_rgba_unmultiplied(180, 212, 255, a)
+    }
+}
+
+/// Draws widgets as Molten Silica glass on the shader tiers, and exactly as given on the others.
+#[derive(Debug, Clone, Copy)]
+pub struct Glass {
+    pub tier: SilicaTier,
+    pub reduce_motion: bool,
+}
+
+/// The one highlight shared by a group of choices. It flows to whichever choice is selected.
+pub struct GlassTrack {
+    slot: egui::layers::ShapeIdx,
+    target: Option<(Rect, Color32)>,
+}
+
+impl GlassTrack {
+    pub fn select(&mut self, rect: Rect, tint: Color32) {
+        self.target = Some((rect, tint));
+    }
+}
+
+/// Where a highlight is right now, relative to the panel it lives in so scrolling carries it along.
+#[derive(Clone, Copy)]
+struct FlowState {
+    rect: Rect,
+    tint: [f32; 3],
+    last_pass: u64,
+}
+
+/// Moves `current` towards `target`. The edge in front travels faster than the one behind, so
+/// the glass stretches like liquid on the way and settles into shape when it arrives.
+fn flow_rect(current: Rect, target: Rect, dt: f32) -> Rect {
+    let (front, back) = (1.0 - (-24.0 * dt).exp(), 1.0 - (-12.0 * dt).exp());
+    let low = |c: f32, t: f32| c + (t - c) * if t < c { front } else { back };
+    let high = |c: f32, t: f32| c + (t - c) * if t > c { front } else { back };
+    Rect::from_min_max(
+        pos2(low(current.min.x, target.min.x), low(current.min.y, target.min.y)),
+        pos2(high(current.max.x, target.max.x), high(current.max.y, target.max.y)),
+    )
+}
+
+/// Thins a stretched highlight across its direction of travel, as if its volume stayed the same.
+fn flow_squash(rect: Rect, target: Rect) -> Rect {
+    let thin = |len: f32, rest: f32| ((len / rest.max(1.0) - 1.0) * 0.06).clamp(0.0, 0.16);
+    let x = rect.width() * thin(rect.height(), target.height()) * 0.5;
+    let y = rect.height() * thin(rect.width(), target.width()) * 0.5;
+    rect.shrink2(vec2(x, y))
+}
+
+impl Glass {
+    /// Starts a highlight track. Call it before drawing the choices, so the glass lies under them.
+    pub fn track(self, ui: &Ui) -> GlassTrack {
+        GlassTrack { slot: ui.painter().add(egui::Shape::Noop), target: None }
+    }
+
+    /// Adds one button of a group. The selected one gets the shared highlight instead of its own fill.
+    pub fn choice(
+        self,
+        ui: &mut Ui,
+        track: &mut GlassTrack,
+        button: egui::Button<'_>,
+        corner_radius: u8,
+        selected: bool,
+        fill: Color32,
+    ) -> Response {
+        if !selected || !self.tier.is_gpu() {
+            return self.button(ui, button, corner_radius, Some(fill));
+        }
+        let button = button.corner_radius(CornerRadius::same(corner_radius));
+        let resp = ui.add(button.fill(Color32::TRANSPARENT).stroke(Stroke::NONE));
+        paint_button_press_feedback(ui, &resp, corner_radius, self.tier, self.reduce_motion);
+        track.select(resp.rect, fill);
+        resp
+    }
+
+    /// Draws the track's highlight, on its way to the selected choice. Use the `ui` that made the track.
+    pub fn flow(self, ui: &Ui, id: Id, track: GlassTrack, corner_radius: u8) {
+        let ctx = ui.ctx();
+        let Some((rect, tint)) = track.target.filter(|_| self.tier.is_gpu()) else { return };
+        let origin = ui.min_rect().min.to_vec2();
+        let target = rect.translate(-origin);
+        let goal = [tint.r() as f32, tint.g() as f32, tint.b() as f32];
+        let pass = ctx.cumulative_pass_nr();
+
+        let mut state = ctx
+            .data(|d| d.get_temp::<FlowState>(id))
+            // A highlight that was off screen appears in place instead of flying in.
+            .filter(|s| !self.reduce_motion && pass.saturating_sub(s.last_pass) <= 2)
+            .unwrap_or(FlowState { rect: target, tint: goal, last_pass: pass });
+        let dt = ctx.input(|i| i.stable_dt).min(1.0 / 30.0);
+        state.rect = flow_rect(state.rect, target, dt);
+        for (c, g) in state.tint.iter_mut().zip(goal) {
+            *c += (g - *c) * (1.0 - (-14.0 * dt).exp());
+        }
+        let left = (state.rect.min - target.min).abs().max_elem().max((state.rect.max - target.max).abs().max_elem());
+        let tint_left = state.tint.iter().zip(goal).fold(0.0_f32, |m, (c, g)| m.max((c - g).abs()));
+        if left < 0.3 && tint_left < 1.0 {
+            state.rect = target;
+            state.tint = goal;
+        } else {
+            ctx.request_repaint();
+        }
+        state.last_pass = pass;
+        ctx.data_mut(|d| d.insert_temp(id, state));
+
+        let [r, g, b] = state.tint.map(|c| c.round() as u8);
+        let shape = flow_squash(state.rect, target).translate(origin);
+        self.fill_slot(ui, track.slot, shape, corner_radius, Some(Color32::from_rgb(r, g, b)));
+    }
+
+    /// Paints a dialog's glass body and gives its plain buttons and checkboxes a visible glass edge.
+    pub fn dialog(self, ui: &mut Ui) {
+        if let Some(rect) = ui.ctx().memory(|m| m.area_rect(ui.layer_id().id)) {
+            paint_glass_surface_effects(ui, rect, 16.0, self.tier, self.reduce_motion);
+        }
+        self.widget_visuals(ui);
+    }
+
+    /// Glass colours for ordinary egui buttons, checkboxes and text fields.
+    pub fn widget_visuals(self, ui: &mut Ui) {
+        // An open editor changes the shared spacing, which pushed Home's last rows off screen.
+        *ui.spacing_mut() = egui::style::Spacing::default();
+        if !self.tier.is_gpu() {
+            return;
+        }
+        let light = |a| Color32::from_rgba_unmultiplied(148, 184, 255, a);
+        let vis = ui.visuals_mut();
+        vis.extreme_bg_color = light(20);
+        for (w, fill) in [(&mut vis.widgets.inactive, 28), (&mut vis.widgets.hovered, 46), (&mut vis.widgets.active, 64)] {
+            w.bg_fill = light(fill + 14);
+            w.weak_bg_fill = light(fill);
+            w.bg_stroke = Stroke::new(1.0, light(80));
+        }
+    }
+
+    /// A small bar floating over an editor.
+    pub fn floating_bar(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+        let frame = SilicaPalette::from_tier(self.tier).floating_bar_frame();
+        if !self.tier.is_gpu() {
+            frame.show(ui, add_contents);
+            return;
+        }
+        self.widget_visuals(ui);
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let resp = frame.fill(Color32::TRANSPARENT).stroke(Stroke::NONE).show(ui, add_contents).response;
+        let mut mat = SilicaMaterial::modal(self.tier);
+        mat.corner_radius = 14;
+        if let Some(cb) = crate::molten_gpu::molten_gpu_surface(ui, resp.rect, mat, GlassMotion::default(), self.tier, self.reduce_motion) {
+            ui.painter().set(slot, cb);
+        }
+    }
+
+    /// Paints one glass slab under whatever is drawn next on `ui`.
+    pub fn slab(self, ui: &Ui, rect: Rect, corner_radius: u8, tint: Option<Color32>) {
+        if let Some(cb) = self.surface(ui, rect, corner_radius, tint) {
+            ui.painter().add(cb);
+        }
+    }
+
+    /// Puts glass in a shape slot reserved earlier with `Shape::Noop`.
+    pub fn fill_slot(self, ui: &Ui, slot: egui::layers::ShapeIdx, rect: Rect, corner_radius: u8, tint: Option<Color32>) {
+        if let Some(cb) = self.surface(ui, rect, corner_radius, tint) {
+            ui.painter().set(slot, cb);
+        }
+    }
+
+    /// Runs `add` and slides glass in behind the area it used. `add` must not paint its own fill.
+    pub fn behind(
+        self,
+        ui: &mut Ui,
+        corner_radius: u8,
+        tint: Option<Color32>,
+        add: impl FnOnce(&mut Ui) -> Response,
+    ) -> Response {
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let resp = add(ui);
+        self.fill_slot(ui, slot, resp.rect, corner_radius, tint);
+        resp
+    }
+
+    /// Fill for small badges and tags that sit on a glass card.
+    pub fn chip_fill(self) -> Color32 {
+        if self.tier.is_gpu() {
+            Color32::from_rgba_unmultiplied(148, 184, 255, 34)
+        } else {
+            Color32::from_rgb(30, 41, 59)
+        }
+    }
+
+    /// Adds a button. `fill` is the flat colour, and also tints the glass.
+    pub fn button(self, ui: &mut Ui, button: egui::Button<'_>, corner_radius: u8, fill: Option<Color32>) -> Response {
+        let button = button.corner_radius(CornerRadius::same(corner_radius));
+        if !self.tier.is_gpu() {
+            return ui.add(match fill {
+                Some(fill) => button.fill(fill),
+                None => button,
+            });
+        }
+        let resp = self.behind(ui, corner_radius, fill, |ui| {
+            ui.add(button.fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
+        });
+        paint_button_press_feedback(ui, &resp, corner_radius, self.tier, self.reduce_motion);
+        resp
+    }
+
+    fn surface(self, ui: &Ui, rect: Rect, corner_radius: u8, tint: Option<Color32>) -> Option<egui::PaintCallback> {
+        let mut mat = SilicaMaterial::card(self.tier);
+        mat.corner_radius = corner_radius;
+        if let Some(c) = tint {
+            mat.tint = [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, 0.78];
+        }
+        crate::molten_gpu::molten_gpu_surface(ui, rect, mat, GlassMotion::default(), self.tier, self.reduce_motion)
     }
 }
 
@@ -250,7 +486,11 @@ impl SilicaPalette {
             } else {
                 mat.fill_color(motion.opacity.max(0.25))
             })
-            .stroke(Stroke::new(1.0, mat.border_color(motion.edge_light)))
+            .stroke(if self.tier.is_gpu() {
+                Stroke::NONE // the shader draws the rim
+            } else {
+                Stroke::new(1.0, mat.border_color(motion.edge_light))
+            })
             .corner_radius(CornerRadius::same(mat.corner_radius))
             .inner_margin(Margin::same(18))
             .shadow(shadow)
@@ -332,6 +572,11 @@ fn ambient_phase(ctx: &egui::Context) -> f32 {
     })
 }
 
+/// The backdrop's current animation phase, read without advancing it or asking for a repaint.
+pub fn glass_phase() -> f32 {
+    AMBIENT_CLOCK.with(|cell| cell.get().map_or(0.0, |clock| clock.phase as f32))
+}
+
 /// Paints slowly drifting Molten Silica ambient light orbs behind translucent Home surfaces.
 /// Respects both `Solid` tier and `reduce_motion` (zero idle repaints when either is active).
 pub fn paint_ambient_backdrop(ctx: &egui::Context, tier: SilicaTier, reduce_motion: bool) {
@@ -399,7 +644,7 @@ fn paint_radial_orb(
 }
 
 /// Paints layered optical glass reflections (top specular bevel, soft internal upper sheen,
-/// bottom bounce rim, and optional touch-point highlight) on a surface rect.
+/// bottom bounce rim) on a surface rect, or the full glass shader on the `Frost` and `Lens` tiers.
 pub fn paint_glass_surface_effects(
     ui: &Ui,
     rect: Rect,
@@ -410,17 +655,14 @@ pub fn paint_glass_surface_effects(
     if tier.is_solid() || rect.width() < 24.0 || rect.height() < 16.0 {
         return;
     }
-    if matches!(tier, SilicaTier::Frost | SilicaTier::Lens) {
+    if tier.is_gpu() {
+        // The shader draws its own sheen, rims and touch glow.
         let mut mat = SilicaMaterial::modal(tier);
         mat.corner_radius = corner_radius.round().clamp(4.0, 32.0) as u8;
-        crate::molten_gpu::paint_molten_gpu_surface(
-            ui,
-            rect,
-            mat,
-            GlassMotion::default(),
-            tier,
-            reduce_motion,
-        );
+        if let Some(cb) = crate::molten_gpu::molten_gpu_surface(ui, rect, mat, GlassMotion::default(), tier, reduce_motion) {
+            ui.painter().add(cb);
+        }
+        return;
     }
     let inset = corner_radius.clamp(6.0, 18.0);
     let painter = ui.painter();
@@ -431,11 +673,6 @@ pub fn paint_glass_surface_effects(
         pos2(rect.left() + 1.0, rect.top() + 1.0),
         vec2((rect.width() - 2.0).max(0.0), sheen_h),
     );
-    let sheen_alpha = match tier {
-        SilicaTier::Lens => 16,
-        SilicaTier::Frost => 12,
-        _ => 9,
-    };
     painter.rect_filled(
         sheen_rect,
         CornerRadius {
@@ -444,7 +681,7 @@ pub fn paint_glass_surface_effects(
             sw: 0,
             se: 0,
         },
-        Color32::from_rgba_unmultiplied(255, 255, 255, sheen_alpha),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 9),
     );
 
     // 2. Top specular bevel rim (+ subtle traveling glint when motion is enabled)
@@ -457,17 +694,6 @@ pub fn paint_glass_surface_effects(
             [pos2(rect.left() + inset, by), pos2(rect.right() - inset, by)],
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(147, 197, 253, 24)),
         );
-    }
-
-    // 4. Touch-point / hover local optical highlight (Lens & Frost tiers)
-    if matches!(tier, SilicaTier::Frost | SilicaTier::Lens) {
-        if let Some(pos) = ui.ctx().input(|i| i.pointer.latest_pos()) {
-            if rect.contains(pos) {
-                let rad = if tier == SilicaTier::Lens { 58.0 } else { 42.0 };
-                let peak = if tier == SilicaTier::Lens { 20 } else { 13 };
-                paint_radial_orb(painter, pos, rad, (191, 219, 254), peak);
-            }
-        }
     }
 }
 

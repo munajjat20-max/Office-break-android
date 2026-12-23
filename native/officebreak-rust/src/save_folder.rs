@@ -6,7 +6,7 @@ use android_activity::AndroidApp;
 use egui::{Align2, Button, Color32, CornerRadius, Order, RichText, TextEdit, Ui, Vec2, vec2};
 
 use crate::android_saf_bridge;
-use crate::molten_silica::{self, SilicaPalette, SilicaTier};
+use crate::molten_silica::{self, Glass, SilicaPalette, SilicaTier};
 use crate::storage;
 use crate::unified_home::UnifiedHomeState;
 
@@ -264,9 +264,7 @@ fn glass_panel(
         .anchor(align, offset)
         .show(ctx, |ui| {
             UnifiedHomeState::apply_dark_hub_visuals(ui);
-            if let Some(rect) = ui.ctx().memory(|m| m.area_rect(ui.layer_id().id)) {
-                molten_silica::paint_glass_surface_effects(ui, rect, 16.0, tier, reduce_motion);
-            }
+            Glass { tier, reduce_motion }.dialog(ui);
             add_contents(ui, pal);
         });
 }

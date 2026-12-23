@@ -12,7 +12,7 @@ struct Uniforms {
     tint: vec4<f32>,
     // x, y = pointer pos (logical pts, <0 if inactive); z = tier (1=Clear, 2=Frost, 3=Lens); w = presence (0..1)
     interaction: vec4<f32>,
-    // x, y = normalized directional light vector; z = reduce_motion (0 or 1); w = reserved
+    // x, y = normalized directional light vector; z = reduce_motion (0 or 1); w = lowest body alpha
     lighting: vec4<f32>,
 };
 
@@ -26,15 +26,7 @@ struct VsOut {
 
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
-    // Full-callback quad in NDC (-1..1), mapped cleanly by egui_wgpu's viewport to `u.rect`.
-    var positions = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0,  1.0),
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>( 1.0, -1.0),
-        vec2<f32>(-1.0,  1.0),
-        vec2<f32>( 1.0, -1.0),
-        vec2<f32>( 1.0,  1.0),
-    );
+    // The viewport covers the whole screen; the quad is placed on `u.rect` here.
     var uvs = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
         vec2<f32>(0.0, 1.0),
@@ -44,7 +36,8 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
         vec2<f32>(1.0, 0.0),
     );
     var out: VsOut;
-    out.clip_pos = vec4<f32>(positions[vid], 0.0, 1.0);
+    let suv = (u.rect.xy + uvs[vid] * u.rect.zw) / max(u.screen_time_rad.xy, vec2<f32>(1.0, 1.0));
+    out.clip_pos = vec4<f32>(suv.x * 2.0 - 1.0, 1.0 - suv.y * 2.0, 0.0, 1.0);
     out.local_uv = uvs[vid];
     return out;
 }
@@ -125,7 +118,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let presence = clamp(u.interaction.w, 0.0, 1.0);
 
     // Edge bevel band: 0 in center (text stays distortion-free), rises smoothly near perimeter.
-    let bevel_width = clamp(u.optics.x * 5.5, 6.0, 26.0);
+    // Small pills get a thinner bevel so it never swallows their label.
+    let bevel_width = min(clamp(u.optics.x * 6.5, 6.0, 26.0), min(half_size.x, half_size.y) * 0.8);
     let edge_factor = smoothstep(-bevel_width, 0.0, dist);
     let n2 = sdf_normal(p, half_size, radius);
 
@@ -150,15 +144,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         backdrop_rgb = sample_blurred_field(refracted_suv, t, blur_uv);
     }
 
-    // Internal vertical optical gradient (subtle glass thickness)
-    let top_sheen = pow(1.0 - clamp(in.local_uv.y, 0.0, 1.0), 2.4) * u.optics.w * 0.42;
+    // Colourful tints (Create, Home) light their own rim; neutral glass gets a cool white one.
+    let tint_hi = max(u.tint.r, max(u.tint.g, u.tint.b));
+    let tint_lo = min(u.tint.r, min(u.tint.g, u.tint.b));
+    let vivid = smoothstep(0.35, 0.65, tint_hi - tint_lo);
+    let rim_rgb = mix(vec3<f32>(0.74, 0.88, 1.0), u.tint.rgb * 0.7 + vec3<f32>(0.3, 0.5, 0.45), vivid);
 
-    // Directional bevel specular + Fresnel rim lighting
+    // Soft upper sheen (glass thickness)
+    let top_sheen = pow(1.0 - clamp(in.local_uv.y, 0.0, 1.0), 2.4) * u.optics.w * 0.30;
+
+    // Crisp outline: brightest where the surface faces the light, with a weaker opposite edge.
     let light_dir = normalize(u.lighting.xy);
-    let rim_band = smoothstep(-3.0, -0.4, dist);
-    let top_spec = max(dot(n2, light_dir), 0.0) * rim_band * u.optics.w * 1.45;
-    let bot_bounce = max(dot(n2, -light_dir), 0.0) * rim_band * u.optics.z * 0.55;
-    let fresnel_rim = rim_band * u.optics.z * 0.45;
+    let facing = dot(n2, light_dir);
+    let line = smoothstep(-1.9, -0.9, dist);
+    let rim_line = line * u.optics.z * (0.42 + 1.10 * max(facing, 0.0) + 0.65 * max(-facing, 0.0));
+
+    // Inner glow: light pooled inside the bevel, strongest along the bottom.
+    let glow = edge_factor * edge_factor * u.optics.w * (0.80 + 1.25 * max(n2.y, 0.0) + 0.75 * vivid);
 
     // Interactive touch-point local optical glow
     var touch_glow = 0.0;
@@ -168,14 +170,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         touch_glow = exp(-(dp * dp) / (rad * rad)) * u.optics.w * 0.55;
     }
 
-    // Composite glass tint + refracted optical field + specular lighting
+    // Composite glass tint + refracted optical field + lighting
     let tint_a = clamp(u.tint.a, 0.0, 1.0);
     var glass_rgb = mix(backdrop_rgb, u.tint.rgb, tint_a);
-    glass_rgb += vec3<f32>(0.85, 0.92, 1.0) * (top_sheen + top_spec + touch_glow);
-    glass_rgb += vec3<f32>(0.58, 0.77, 0.99) * (bot_bounce + fresnel_rim);
+    glass_rgb += vec3<f32>(0.85, 0.92, 1.0) * (top_sheen + touch_glow);
+    glass_rgb += rim_rgb * (rim_line + glow);
+    glass_rgb = min(glass_rgb, vec3<f32>(1.0));
 
-    // Output alpha: keeps underlying UI genuinely visible while preserving crisp text contrast
-    let out_alpha = clamp((tint_a + 0.14 + fresnel_rim * 0.35) * mask * presence, 0.0, 0.92);
+    // The lit edge is more solid than the body, so it stays crisp over any backdrop.
+    let out_alpha = max(clamp(tint_a + 0.14 + rim_line + glow * 0.5, 0.0, 0.94), u.lighting.w) * mask * presence;
 
     // Premultiplied alpha output
     return vec4<f32>(glass_rgb * out_alpha, out_alpha);

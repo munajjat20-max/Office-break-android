@@ -9,10 +9,19 @@
 - The Close Tab dialog always acts on the tab it was opened for.
 - "New" shortcuts always create a new document.
 - Reading a document no longer reports unsaved work.
+- Several glass surfaces can be on screen at once. They used to share one set of values, so all of them took the last one's size and position.
+- Opening an editor no longer changes the spacing on Home, which pushed the last sidebar items off screen.
+- A new blank presentation no longer reports "no template blank".
+- In spreadsheets, the Cut/Copy/Paste bar no longer covers the ribbon.
+- Light seen through the glass now moves with the background instead of running on its own clock.
 
 ### Changed
 - Files opened from another app are shown as copies, and saving a text file warns that formatting is not kept.
 - Library versions are locked in `Cargo.lock`.
+- On the Frost and Lens tiers, the Home sidebar and top bar float as glass, and cards, document rows, search and buttons are drawn by the glass shader. The top bar, tabs, dialogs and the Cut/Copy bar are glass over the editors too.
+- The highlight flows like liquid to the item you pick: sidebar, tabs, template filters and Settings. Reduce Motion turns this off.
+- Settings is split into General, Appearance, Editors, Fonts and About, with on/off switches. Editor size is only shown on phones, where it applies.
+- The glass has a brighter rim, an inner glow and a lit lower edge. Page text no longer shows through dialogs.
 
 ## [3.7.1] — Touch scrolling fix
 

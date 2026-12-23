@@ -198,7 +198,7 @@ export function renderReleaseState(state, doc = document) {
     els.primaryDownloadBtn.href = apk.downloadUrl;
     els.primaryDownloadBtn.removeAttribute('target');
     els.primaryBtnLabel.textContent = `Download APK (${latest.tagName})`;
-    els.primaryBtnMeta.textContent = `${apk.sizeFormatted ?? 'ARM64'} · ${apk.downloadCountFormatted} downloads`;
+    
     els.fallbackBanner.hidden = true;
 
     els.statVersion.textContent = latest.tagName;
@@ -207,6 +207,7 @@ export function renderReleaseState(state, doc = document) {
     // All versions add up, so a new release never resets the count.
     const total = PRIOR_DOWNLOADS + (state.releases || []).reduce((n, r) => n + (r.totalApkDownloads || 0), 0);
     els.statDownloads.textContent = formatDownloadCount(total);
+    els.primaryBtnMeta.textContent = `${apk.sizeFormatted ?? 'ARM64'} · ${formatDownloadCount(total)} total downloads`;
     els.statAssetName.textContent = apk.name;
 
     els.latestReleaseTitle.textContent = latest.title;
