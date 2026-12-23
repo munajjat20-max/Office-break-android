@@ -23,6 +23,10 @@
 - Settings is split into General, Appearance, Editors, Fonts and About, with on/off switches. Editor size is only shown on phones, where it applies.
 - The glass has a brighter rim, an inner glow and a lit lower edge. Page text no longer shows through dialogs.
 
+### Installing
+- Install over 3.7.1; your documents are kept. It is signed with the same release key.
+- This version has not been tested on a real device yet, so back up important documents first.
+
 ## [3.7.1] — Touch scrolling fix
 
 ### Fixed
